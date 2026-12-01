@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+import shutil
 import sqlite3
 import threading
 import uuid
@@ -113,36 +115,61 @@ class Library:
                 n += 1
 
     # -- public API ------------------------------------------------------
-    def create_from_source(self, source_path: str | Path, friday_date: str) -> Project:
+    def create_from_source(self, source_path: str | Path, friday_date: str, *,
+                           duration_s: float | None = None) -> Project:
+        if not isinstance(friday_date, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}",
+                                                                friday_date):
+            raise ValueError(f"friday_date must be YYYY-MM-DD: {friday_date!r}")
         try:
             date.fromisoformat(friday_date)
-            if len(friday_date) != 10:
-                raise ValueError
-        except (TypeError, ValueError):
+        except ValueError:
             raise ValueError(f"friday_date must be YYYY-MM-DD: {friday_date!r}") from None
         src = Path(source_path).resolve()
         if not src.is_file():
             raise FileNotFoundError(f"source recording not found: {src.name}")
-        duration = float(self.probe_duration(src))  # read-only access to the original
-        key = content_key(src, duration)
+        if duration_s is None:
+            duration_s = float(self.probe_duration(src))  # read-only on the original
+        key = content_key(src, duration_s)
         pid = uuid.uuid4().hex
         added = datetime.now(UTC).isoformat()
         with self._lock:
             d = self._new_dir(friday_date)
-            (d / "source.json").write_text(
-                json.dumps({"path": str(src), "content_key": key, "duration_s": duration,
-                            "added_at": added}, ensure_ascii=False, indent=2),
-                encoding="utf-8")
-            self._db.execute(
-                "INSERT INTO projects (project_id, friday_date, folder, content_key, "
-                "duration_s, added_at, seq) VALUES (?,?,?,?,?,?,?)",
-                (pid, friday_date, d.name, key, duration, added, self._next_seq("projects")))
-            self._db.execute(
-                "INSERT INTO artifacts (artifact_id, project_id, kind, path, external, seq) "
-                "VALUES (?,?,?,?,1,?)",
-                (uuid.uuid4().hex, pid, "source", str(src), self._next_seq("artifacts")))
-            self._db.commit()
+            try:
+                with self._db:  # one transaction: both rows or neither
+                    self._db.execute(
+                        "INSERT INTO projects (project_id, friday_date, folder, content_key, "
+                        "duration_s, added_at, seq) VALUES (?,?,?,?,?,?,?)",
+                        (pid, friday_date, d.name, key, duration_s, added,
+                         self._next_seq("projects")))
+                    self._db.execute(
+                        "INSERT INTO artifacts (artifact_id, project_id, kind, path, "
+                        "external, seq) VALUES (?,?,?,?,1,?)",
+                        (uuid.uuid4().hex, pid, "source", str(src),
+                         self._next_seq("artifacts")))
+                (d / "source.json").write_text(
+                    json.dumps({"path": str(src), "content_key": key,
+                                "duration_s": duration_s, "added_at": added},
+                               ensure_ascii=False, indent=2),
+                    encoding="utf-8")
+            except BaseException:
+                with self._db:
+                    self._db.execute("DELETE FROM artifacts WHERE project_id=?", (pid,))
+                    self._db.execute("DELETE FROM projects WHERE project_id=?", (pid,))
+                shutil.rmtree(d, ignore_errors=True)
+                raise
             return self.get(pid)
+
+    def import_source(self, source_path: str | Path,
+                      friday_date: str) -> tuple[Project, bool]:
+        """Probe once, dedupe under the library lock, else create. -> (project, duplicate)."""
+        src = Path(source_path)
+        duration = float(self.probe_duration(src))
+        key = content_key(src, duration)
+        with self._lock:
+            dup = self.find_duplicate(key)
+            if dup is not None:
+                return dup, True
+            return self.create_from_source(src, friday_date, duration_s=duration), False
 
     def get(self, project_id: str) -> Project:
         with self._lock:

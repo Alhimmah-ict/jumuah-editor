@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from . import __version__
 from .jobs import Handler, JobStore, Runner
-from .projects import Library, content_key
+from .projects import Library
 
 
 def ping() -> dict[str, Any]:
@@ -35,14 +36,16 @@ def jobs_registry(
     """jobs.* RPC methods. The sqlite DB (jobs.db) lives in `data_dir`, else the
     JUMUAH_DATA_DIR env var, else the current working directory. Opened lazily."""
     state: dict[str, Any] = {}
+    init_lock = threading.Lock()
 
     def runner() -> Runner:
-        if "runner" not in state:
-            base = Path(data_dir or os.environ.get("JUMUAH_DATA_DIR") or os.getcwd())
-            base.mkdir(parents=True, exist_ok=True)
-            store = JobStore(base / "jobs.db")
-            state["runner"] = Runner(store, handlers or {}, notify)
-        return state["runner"]
+        with init_lock:
+            if "runner" not in state:
+                base = Path(data_dir or os.environ.get("JUMUAH_DATA_DIR") or os.getcwd())
+                base.mkdir(parents=True, exist_ok=True)
+                store = JobStore(base / "jobs.db")
+                state["runner"] = Runner(store, handlers or {}, notify)
+            return state["runner"]
 
     def submit(kind: str, project_id: str, steps: list[str]) -> dict[str, Any]:
         r = runner()
@@ -77,13 +80,15 @@ def projects_registry(
     / JUMUAH_DATA_DIR / cwd; the library root is `library_dir` / JUMUAH_LIBRARY_DIR /
     <data dir>/library. Opened lazily. `probe` is injected (ffprobe arrives in Task 7)."""
     state: dict[str, Library] = {}
+    init_lock = threading.Lock()
 
     def lib() -> Library:
-        if "lib" not in state:
-            base = Path(data_dir or os.environ.get("JUMUAH_DATA_DIR") or os.getcwd())
-            root = library_dir or os.environ.get("JUMUAH_LIBRARY_DIR") or base / "library"
-            state["lib"] = Library(root, base / "projects.db", probe or _no_ffprobe)
-        return state["lib"]
+        with init_lock:
+            if "lib" not in state:
+                base = Path(data_dir or os.environ.get("JUMUAH_DATA_DIR") or os.getcwd())
+                root = library_dir or os.environ.get("JUMUAH_LIBRARY_DIR") or base / "library"
+                state["lib"] = Library(root, base / "projects.db", probe or _no_ffprobe)
+            return state["lib"]
 
     def list_() -> list[dict[str, Any]]:
         return [p.to_dict() for p in lib().list()]
@@ -94,13 +99,8 @@ def projects_registry(
     def import_(path: str, friday_date: str) -> dict[str, Any]:
         """The ONLY RPC that takes a path. The Electron main process has already
         validated it; the engine only reads it (the original is never modified)."""
-        library = lib()
-        src = Path(path)
-        dup = library.find_duplicate(content_key(src, library.probe_duration(src)))
-        if dup is not None:
-            return {"duplicate": True, "project": dup.to_dict()}
-        return {"duplicate": False,
-                "project": library.create_from_source(src, friday_date).to_dict()}
+        proj, dup = lib().import_source(Path(path), friday_date)
+        return {"duplicate": dup, "project": proj.to_dict()}
 
     def resolve(project_id: str, artifact_id: str) -> dict[str, str]:
         # main only: used to serve jmedia:// URLs

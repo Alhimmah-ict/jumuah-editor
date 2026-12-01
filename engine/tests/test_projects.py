@@ -139,3 +139,55 @@ def test_rpc_default_probe_not_configured(tmp_path):
     reg = projects_registry(data_dir=tmp_path, library_dir=tmp_path / "lib")
     with pytest.raises(NotImplementedError, match="ffprobe not configured"):
         reg["projects.import"](str(make_source(tmp_path)), "2026-12-04")
+
+
+def test_failed_second_insert_rolls_back_everything(tmp_path):
+    lib = make_lib(tmp_path)
+    lib._db.execute(
+        "CREATE TRIGGER boom BEFORE INSERT ON artifacts "
+        "BEGIN SELECT RAISE(ABORT, 'boom'); END")
+    lib._db.commit()
+    with pytest.raises(Exception, match="boom"):
+        lib.create_from_source(make_source(tmp_path), "2026-12-04")
+    lib._db.commit()  # a later commit must not resurrect anything
+    assert lib.list() == []
+    assert not (tmp_path / "library" / "2026-12-04").exists()
+
+
+def test_weekdate_format_rejected(tmp_path):
+    lib = make_lib(tmp_path)
+    for bad in ("2026-W49-5", "20261204", "2026-12-4"):
+        with pytest.raises(ValueError):
+            lib.create_from_source(make_source(tmp_path), bad)
+
+
+def test_more_escapes_rejected(tmp_path):
+    lib = make_lib(tmp_path)
+    proj = lib.create_from_source(make_source(tmp_path), "2026-12-04")
+    for bad in (r"\\srv\share\x", "C:x", "//srv/share/x"):
+        with pytest.raises(ValueError):
+            lib.add_artifact(proj.project_id, "audio", bad)
+
+
+def test_symlink_escape_rejected(tmp_path):
+    lib = make_lib(tmp_path)
+    proj = lib.create_from_source(make_source(tmp_path), "2026-12-04")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    try:
+        os.symlink(outside, proj.dir / "link", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks not available")
+    with pytest.raises(ValueError):
+        lib.add_artifact(proj.project_id, "audio", "link/x.wav")
+
+
+def test_import_source_probes_once_and_dedupes(tmp_path):
+    calls = []
+    lib = Library(tmp_path / "lib", tmp_path / "p.db",
+                  lambda p: calls.append(p) or 10.0)
+    src = make_source(tmp_path)
+    p1, d1 = lib.import_source(src, "2026-12-04")
+    p2, d2 = lib.import_source(src, "2026-12-04")
+    assert (d1, d2) == (False, True) and p1.project_id == p2.project_id
+    assert len(calls) == 2  # one probe per import call
