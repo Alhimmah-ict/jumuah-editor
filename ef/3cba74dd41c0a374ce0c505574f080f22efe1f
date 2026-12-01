@@ -1,0 +1,21 @@
+engine/src/jumuah_engine/hwprobe.py
+  s_1dd5fd9a3d50c1::t_25c625a30ca0a8 1-64
+engine/tests/test_hwprobe.py
+  s_1dd5fd9a3d50c1::t_60e5fd83ed7f75 1-74
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ef3cba74dd41c0a374ce0c505574f080f22efe1f",
+  "prompts": {},
+  "sessions": {
+    "s_1dd5fd9a3d50c1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "958a9899-5cf1-47f1-8772-b3c6e08b3e38",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Dawah <ict@alhimmah.nl>"
+    }
+  }
+}
