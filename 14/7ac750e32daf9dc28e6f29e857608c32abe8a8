@@ -1,0 +1,32 @@
+engine/src/jumuah_engine/methods.py
+  s_1dd5fd9a3d50c1::t_ab31eeeb29526c 1-27
+engine/src/jumuah_engine/__init__.py
+  s_1dd5fd9a3d50c1::t_ab31eeeb29526c 1-3
+engine/src/jumuah_engine/__main__.py
+  s_1dd5fd9a3d50c1::t_ab31eeeb29526c 1-29
+engine/tests/test_rpc.py
+  s_1dd5fd9a3d50c1::t_fd6dcebec173e9 1-114,116-119
+  s_1dd5fd9a3d50c1::t_b63cefee7d6969 115
+engine/pyproject.toml
+  s_1dd5fd9a3d50c1::t_fd6dcebec173e9 1-37
+engine/src/jumuah_engine/rpc.py
+  s_1dd5fd9a3d50c1::t_ab31eeeb29526c 1-94
+engine/uv.lock
+  s_1dd5fd9a3d50c1::t_1993667ec82a3d 1-154
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "147ac750e32daf9dc28e6f29e857608c32abe8a8",
+  "prompts": {},
+  "sessions": {
+    "s_1dd5fd9a3d50c1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "958a9899-5cf1-47f1-8772-b3c6e08b3e38",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Dawah <ict@alhimmah.nl>"
+    }
+  }
+}
