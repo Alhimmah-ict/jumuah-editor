@@ -21,6 +21,7 @@ class Server:
         self.ignore_range = False
         self.force_416 = False
         self.bad_content_range = False
+        self.force_206 = False
         self.sent = 0
         self.requests = []
         outer = self
@@ -43,6 +44,8 @@ class Server:
                     return self._416()
                 start = 0
                 m = re.match(r"bytes=(\d+)-", rng or "")
+                if outer.force_206 and not m:
+                    m = re.match(r'bytes=(\d+)-', 'bytes=0-')
                 if m and not outer.ignore_range:
                     start = int(m.group(1))
                     if start >= len(blob):
@@ -208,3 +211,26 @@ def test_dest_with_spaces(server, tmp_path):
     dest = tmp_path / "SCO LAPTOP" / "Jumuah Editor ü"
     out = download(entry(server), dest)
     assert out.parent == dest and out.read_bytes() == BLOB
+
+
+@pytest.mark.parametrize("bad", ["..%2F..%2Fevil", "..%5Cevil", "%2e%2e", "C%3Ax", "a%00b"])
+def test_traversal_filenames_rejected(server, tmp_path, bad):
+    dest = tmp_path / "dest"
+    with pytest.raises(downloads.DownloadError):
+        download(entry(server, url=server.url(bad)), dest)
+    assert [p for p in tmp_path.rglob("*") if p != dest] == []
+
+
+def test_misaligned_206_on_full_request_raises(server, tmp_path):
+    (tmp_path / "model.bin.part").write_bytes(BLOB[:1000])
+    server.bad_content_range = True
+    server.force_206 = True  # even a request without Range gets a misaligned 206
+    with pytest.raises(downloads.DownloadError, match="misaligned"):
+        download(entry(server), tmp_path)
+
+
+def test_non_http_scheme_rejected(tmp_path):
+    with pytest.raises(downloads.DownloadError):
+        download({"url": "file:///etc/passwd", "sha256": "0" * 64, "size": 1}, tmp_path)
+    with pytest.raises(downloads.DownloadError):
+        download({"url": "ftp://x/y.bin", "sha256": "0" * 64, "size": 1}, tmp_path)
