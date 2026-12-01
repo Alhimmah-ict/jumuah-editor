@@ -15,12 +15,13 @@ PY="$("$UV" python find 3.12 --python-preference only-managed)"
 DEPS="$ROOT/engine/.deps"; LOCK="$ROOT/engine/uv.lock"; HASHF="$DEPS/.lockhash"
 mkdir -p "$DEPS"
 if [ -f "$LOCK" ]; then
-  NEW="$(sha256sum "$LOCK" | cut -d' ' -f1)"
+  if command -v sha256sum >/dev/null 2>&1; then NEW="$(sha256sum "$LOCK" | cut -d" " -f1)"; else NEW="$(shasum -a 256 "$LOCK" | cut -d" " -f1)"; fi
 else
   NEW="nolock-pytest"
 fi
 OLD="$(cat "$HASHF" 2>/dev/null || true)"
 if [ "$NEW" != "$OLD" ]; then
+  find "$DEPS" -mindepth 1 -maxdepth 1 ! -name .lockhash -exec rm -rf {} +
   REQ="$DEPS/requirements.txt"
   if [ -f "$LOCK" ]; then
     (cd "$ROOT/engine" && "$UV" export --frozen --no-emit-project --group dev --no-hashes -o "$(W "$REQ")" >&2)

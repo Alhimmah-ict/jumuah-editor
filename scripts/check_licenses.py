@@ -54,7 +54,9 @@ def check(entries, kind):
             probs.append("invalid platforms")
         if e.get("backend") not in BACKENDS:
             probs.append("invalid backend")
-        if e.get("kind") not in KINDS:
+        if e.get("kind") != kind:
+            probs.append(f"entry kind {e.get('kind')!r} does not match lock kind {kind!r}")
+        elif e.get("kind") not in KINDS:
             probs.append("invalid kind")
         if e.get("archive") not in ARCHIVES:
             probs.append("invalid archive")
