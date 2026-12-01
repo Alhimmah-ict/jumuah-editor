@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import sys
 import threading
@@ -18,6 +19,14 @@ SERVER_ERROR = -32000
 def log(msg: str) -> None:
     """Logs go to stderr only; stdout is reserved for protocol frames."""
     print(msg, file=sys.stderr, flush=True)
+
+
+def _scrub(text: str, secrets: Any) -> str:
+    if isinstance(secrets, dict):
+        for v in secrets.values():
+            if isinstance(v, str) and v:
+                text = text.replace(v, "***")
+    return text
 
 
 class Server:
@@ -73,21 +82,27 @@ class Server:
             if has_id:
                 self._error(id_, METHOD_NOT_FOUND, f"Method not found: {method}")
             return
+        if not isinstance(params, (dict, list)):
+            if has_id:
+                self._error(id_, INVALID_PARAMS, "Invalid params: must be object or array")
+            return
+        kwargs = dict(params) if isinstance(params, dict) else {}
+        args = params if isinstance(params, list) else []
+        if secrets is not None:
+            kwargs["secrets"] = secrets
         try:
-            kwargs = dict(params) if isinstance(params, dict) else {}
-            args = params if isinstance(params, list) else []
-            if secrets is not None:
-                kwargs["secrets"] = secrets
-            result = fn(*args, **kwargs)
+            inspect.signature(fn).bind(*args, **kwargs)
         except TypeError as e:
             if has_id:
-                self._error(id_, INVALID_PARAMS, "Invalid params", {"type": "TypeError",
-                                                                    "message": str(e)})
+                self._error(id_, INVALID_PARAMS, "Invalid params",
+                            {"type": "TypeError", "message": _scrub(str(e), secrets)})
             return
+        try:
+            result = fn(*args, **kwargs)
         except Exception as e:  # noqa: BLE001 - boundary: report, never crash
             log(f"rpc {method} failed: {type(e).__name__}")
             if has_id:
-                self._error(id_, SERVER_ERROR, str(e) or type(e).__name__,
+                self._error(id_, SERVER_ERROR, _scrub(str(e), secrets) or type(e).__name__,
                             {"type": type(e).__name__})
             return
         if has_id:

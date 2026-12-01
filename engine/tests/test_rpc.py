@@ -11,7 +11,7 @@ from jumuah_engine.rpc import Server
 SRC = str(Path(__file__).resolve().parents[1] / "src")
 
 
-def run(registry, lines, stderr=None):
+def run(registry, lines):
     stdin = io.StringIO("".join(line + "\n" for line in lines))
     stdout = io.StringIO()
     Server(registry, stdin, stdout).serve()
@@ -117,3 +117,36 @@ def test_selftest_cli(tmp_path):
     assert p.returncode == 0, p.stderr.decode("utf-8", "replace")
     data = json.loads(p.stdout.decode("utf-8"))
     assert data["ok"] is True
+
+
+def test_typeerror_in_handler_body_is_server_error():
+    def h():
+        raise TypeError("inside")
+
+    out, _ = run({"h": h}, [req("h")])
+    assert out[0]["error"]["code"] == -32000
+    assert out[0]["error"]["data"]["type"] == "TypeError"
+
+
+def test_missing_and_extra_params_are_invalid_params():
+    def h(a):
+        return a
+
+    out, _ = run({"h": h}, [req("h", {}), req("h", {"a": 1, "b": 2}, id_=2)])
+    assert out[0]["error"]["code"] == -32602
+    assert out[1]["error"]["code"] == -32602
+
+
+def test_scalar_params_invalid():
+    out, _ = run({"h": lambda: 1}, [req("h", 5)])
+    assert out[0]["error"]["code"] == -32602
+
+
+def test_secret_scrubbed_from_error_message():
+    def h(secrets):
+        raise ValueError(f"bad {secrets['obs_password']}")
+
+    out, raw = run({"h": h}, [req("h", {"_secrets": {"obs_password": "hunter2"}})])
+    assert "hunter2" not in raw
+    assert out[0]["error"]["message"] == "bad ***"
+    assert out[0]["error"]["data"]["type"] == "ValueError"
