@@ -1,0 +1,6 @@
+Jumuah Editor
+Copyright (c) 2026 Al-Himmah. Licensed under the MIT License (see LICENSE).
+
+Third-party components, models and tools are listed with their licences in
+licenses/register.json and the lock files in locks/. ffmpeg and ffprobe are
+downloaded at runtime and run as separate processes; they are not bundled.

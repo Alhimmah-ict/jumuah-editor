@@ -9,3 +9,4 @@ test-media/
 *.mov
 *.wav
 .superpowers/
+engine/.deps/
