@@ -80,21 +80,6 @@ class _SchemeRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-_CTX = ssl.create_default_context()  # system certificates
-_ALLOWED = ("http", "https")
-
-
-def _check_scheme(url):
-    if urlparse(url).scheme.lower() not in _ALLOWED:
-        raise DownloadError(f"only http/https URLs are allowed: {url}")
-
-
-class _SchemeRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        _check_scheme(newurl)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
 def _open_url(url, start):
     _check_scheme(url)
     opener = urllib.request.build_opener(  # ProxyHandler honours HTTPS_PROXY by default
@@ -103,17 +88,26 @@ def _open_url(url, start):
     headers = {"Accept-Encoding": "identity", "User-Agent": "JumuahEditor"}
     if start:
         headers["Range"] = f"bytes={start}-"
-    return opener.open(urllib.request.Request(url, headers=headers), timeout=TIMEOUT)
+    try:
+        return opener.open(urllib.request.Request(url, headers=headers), timeout=TIMEOUT)
+    except urllib.error.HTTPError as e:
+        if 300 <= e.code < 400:  # redirect refused (e.g. to a non-http scheme)
+            e.close()
+            raise DownloadError(f"redirect refused: {e.reason}") from None
+        raise
 
 
+_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {f"{d}{i}" for d in ("COM", "LPT") for i in range(1, 10)}
 _BAD_CHARS = ('/', chr(92), ':', chr(0))
 
 
-def _safe_name(url, dest_dir):
+def _safe_name(url):
     name = unquote(urlparse(url).path.rsplit("/", 1)[-1])
     if (
         not name or name in ('.', '..') or any(c in name for c in _BAD_CHARS)
         or Path(name).name != name
+        or name[-1] in ". "
+        or name.split(".")[0].strip().upper() in _RESERVED
     ):
         raise DownloadError(f"unsafe file name derived from {url}")
     return name
@@ -128,8 +122,9 @@ def _finish(part, final, expected):
 
 
 def download(entry, dest_dir, on_progress=None):
+    _check_scheme(entry["url"])
     dest_dir = Path(dest_dir)
-    name = _safe_name(entry["url"], dest_dir)
+    name = _safe_name(entry["url"])
     dest_dir.mkdir(parents=True, exist_ok=True)
     final = dest_dir / name
     part = dest_dir / (name + ".part")
@@ -149,7 +144,6 @@ def download(entry, dest_dir, on_progress=None):
         try:
             resp = _open_url(entry["url"], start)
         except urllib.error.HTTPError as e:
-            e.close()
             e.close()
             if e.code == 416 and start:
                 return _finish(part, final, expected)

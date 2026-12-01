@@ -1,6 +1,7 @@
 import errno
 import hashlib
 import re
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -10,6 +11,13 @@ from jumuah_engine import downloads
 from jumuah_engine.downloads import DiskFull, HashMismatch, download, planned_bytes, select
 
 BLOB = bytes((i * 7 + 3) % 251 for i in range(400_000))
+
+
+class QuietServer(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exc_info()[1], ConnectionError):
+            return
+        super().handle_error(request, client_address)
 
 
 class Server:
@@ -22,6 +30,7 @@ class Server:
         self.force_416 = False
         self.bad_content_range = False
         self.force_206 = False
+        self.redirect_to = None
         self.sent = 0
         self.requests = []
         outer = self
@@ -39,6 +48,12 @@ class Server:
             def do_GET(self):
                 rng = self.headers.get("Range")
                 outer.requests.append(rng)
+                if outer.redirect_to:
+                    self.send_response(302)
+                    self.send_header("Location", outer.redirect_to)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 blob = outer.blob
                 if outer.force_416:
                     return self._416()
@@ -68,7 +83,7 @@ class Server:
                 self.wfile.flush()
                 self.close_connection = True
 
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.httpd = QuietServer(("127.0.0.1", 0), H)
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self.thread.start()
 
@@ -234,3 +249,17 @@ def test_non_http_scheme_rejected(tmp_path):
         download({"url": "file:///etc/passwd", "sha256": "0" * 64, "size": 1}, tmp_path)
     with pytest.raises(downloads.DownloadError):
         download({"url": "ftp://x/y.bin", "sha256": "0" * 64, "size": 1}, tmp_path)
+
+
+def test_redirect_to_file_scheme_rejected(server, tmp_path):
+    server.redirect_to = "file:///x"
+    with pytest.raises(downloads.DownloadError):
+        download(entry(server), tmp_path)
+
+
+@pytest.mark.parametrize(
+    "bad", ["CON", "con.txt", "NUL.bin", "com1", "LPT9.x", "name.", "name%20"]
+)
+def test_reserved_and_trailing_names_rejected(server, tmp_path, bad):
+    with pytest.raises(downloads.DownloadError):
+        download(entry(server, url=server.url(bad)), tmp_path / "d")
