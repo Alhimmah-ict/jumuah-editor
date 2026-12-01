@@ -1,0 +1,210 @@
+import errno
+import hashlib
+import re
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+from jumuah_engine import downloads
+from jumuah_engine.downloads import DiskFull, HashMismatch, download, planned_bytes, select
+
+BLOB = bytes((i * 7 + 3) % 251 for i in range(400_000))
+
+
+class Server:
+    """Local Range-capable server with switchable misbehaviours."""
+
+    def __init__(self, blob=BLOB):
+        self.blob = blob
+        self.drop_at = None  # fraction of the body after which to cut the connection (once)
+        self.ignore_range = False
+        self.force_416 = False
+        self.bad_content_range = False
+        self.sent = 0
+        self.requests = []
+        outer = self
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _416(self):
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{len(outer.blob)}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def do_GET(self):
+                rng = self.headers.get("Range")
+                outer.requests.append(rng)
+                blob = outer.blob
+                if outer.force_416:
+                    return self._416()
+                start = 0
+                m = re.match(r"bytes=(\d+)-", rng or "")
+                if m and not outer.ignore_range:
+                    start = int(m.group(1))
+                    if start >= len(blob):
+                        return self._416()
+                    self.send_response(206)
+                    first = start + 1 if outer.bad_content_range else start
+                    self.send_header("Content-Range", f"bytes {first}-{len(blob) - 1}/{len(blob)}")
+                else:
+                    self.send_response(200)
+                body = blob[start:]
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                if outer.drop_at is not None:
+                    body = body[: int(len(body) * outer.drop_at)]
+                    outer.drop_at = None
+                for i in range(0, len(body), 16384):
+                    chunk = body[i : i + 16384]
+                    self.wfile.write(chunk)
+                    outer.sent += len(chunk)
+                self.wfile.flush()
+                self.close_connection = True
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+
+    def url(self, name="model.bin"):
+        return f"http://127.0.0.1:{self.httpd.server_address[1]}/files/{name}"
+
+    def stop(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+@pytest.fixture
+def server(monkeypatch):
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    s = Server()
+    yield s
+    s.stop()
+
+
+def entry(server, blob=BLOB, **kw):
+    e = {
+        "name": "m", "url": server.url(), "sha256": hashlib.sha256(blob).hexdigest(),
+        "size": len(blob), "spdx": "MIT", "license_source": "x",
+        "platforms": ["win32-x64"], "backend": "any", "kind": "model", "archive": "none",
+    }
+    e.update(kw)
+    return e
+
+
+def test_download_verifies_hash(server, tmp_path):
+    calls = []
+    out = download(entry(server), tmp_path, lambda d, t: calls.append((d, t)))
+    assert out == tmp_path / "model.bin"
+    assert out.read_bytes() == BLOB
+    assert not (tmp_path / "model.bin.part").exists()
+    assert calls and calls[-1] == (len(BLOB), len(BLOB))
+
+
+def test_resume_after_interrupt(server, tmp_path):
+    server.drop_at = 0.5
+    with pytest.raises(downloads.IncompleteDownload):
+        download(entry(server), tmp_path)
+    part = tmp_path / "model.bin.part"
+    assert part.exists() and 0 < part.stat().st_size < len(BLOB)
+    out = download(entry(server), tmp_path)
+    assert out.read_bytes() == BLOB
+    assert server.sent < 1.6 * len(BLOB)
+    assert server.requests[1].startswith("bytes=")
+
+
+def test_server_ignores_range_returns_200(server, tmp_path):
+    (tmp_path / "model.bin.part").write_bytes(BLOB[:1000])
+    server.ignore_range = True
+    out = download(entry(server), tmp_path)
+    assert out.read_bytes() == BLOB
+
+
+def test_bad_content_range_restarts(server, tmp_path):
+    (tmp_path / "model.bin.part").write_bytes(BLOB[:1000])
+    server.bad_content_range = True
+    # misaligned 206 -> truncate and restart from zero within the same call
+    out = download(entry(server), tmp_path)
+    assert out.read_bytes() == BLOB
+
+
+def test_416_part_already_complete(server, tmp_path):
+    (tmp_path / "model.bin.part").write_bytes(BLOB)
+    out = download(entry(server), tmp_path)
+    assert out.read_bytes() == BLOB
+    assert not (tmp_path / "model.bin.part").exists()
+
+
+def test_416_with_wrong_part_raises_mismatch(server, tmp_path):
+    (tmp_path / "model.bin.part").write_bytes(b"x" * 10)
+    server.force_416 = True
+    with pytest.raises(HashMismatch):
+        download(entry(server), tmp_path)
+    assert not (tmp_path / "model.bin.part").exists()
+
+
+def test_hash_mismatch_deletes_part(server, tmp_path):
+    with pytest.raises(HashMismatch):
+        download(entry(server, sha256="0" * 64), tmp_path)
+    assert not (tmp_path / "model.bin.part").exists()
+    assert not (tmp_path / "model.bin").exists()
+
+
+def test_disk_full_raises_and_keeps_part(server, tmp_path, monkeypatch):
+    real_open = open
+
+    class Full:
+        def __init__(self, f):
+            self.f, self.n = f, 0
+
+        def write(self, b):
+            if self.n > 20_000:
+                raise OSError(errno.ENOSPC, "No space left on device")
+            self.n += len(b)
+            return self.f.write(b)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            self.f.close()
+
+    monkeypatch.setattr(downloads, "_open_part", lambda p, mode: Full(real_open(p, mode)))
+    with pytest.raises(DiskFull):
+        download(entry(server), tmp_path)
+    assert (tmp_path / "model.bin.part").stat().st_size > 0
+
+
+def test_disk_full_winerror_112(server, tmp_path, monkeypatch):
+    def boom(p, mode):
+        e = OSError(0, "disk full")
+        e.winerror = 112
+        raise e
+
+    monkeypatch.setattr(downloads, "_open_part", boom)
+    with pytest.raises(DiskFull):
+        download(entry(server), tmp_path)
+
+
+def test_select_filters_by_os_and_backend():
+    def e(n, plat, be):
+        return {"name": n, "platforms": plat, "backend": be, "size": 10}
+
+    es = [
+        e("a", ["win32-x64"], "any"), e("b", ["win32-x64"], "cuda12"),
+        e("c", ["darwin-arm64"], "mlx"), e("d", ["win32-x64", "linux-x64"], "cpu"),
+    ]
+    assert [x["name"] for x in select(es, "win32-x64", "cuda12")] == ["a", "b"]
+    assert [x["name"] for x in select(es, "win32-x64", "cpu")] == ["a", "d"]
+    assert [x["name"] for x in select(es, "darwin-arm64", "mlx")] == ["c"]
+    assert planned_bytes(es) == 40
+
+
+def test_dest_with_spaces(server, tmp_path):
+    dest = tmp_path / "SCO LAPTOP" / "Jumuah Editor ü"
+    out = download(entry(server), dest)
+    assert out.parent == dest and out.read_bytes() == BLOB
