@@ -1,4 +1,4 @@
-import type { IpcMain } from "electron";
+import type { IpcMain, IpcMainInvokeEvent } from "electron";
 import type { z } from "zod";
 
 export const INVOKE_CHANNEL = "jumuah:invoke";
@@ -31,8 +31,11 @@ export async function dispatch(channel: unknown, args: unknown): Promise<unknown
   return entry.handler(parsed as never);
 }
 
-export function installIpc(ipcMain: IpcMain): void {
-  ipcMain.handle(INVOKE_CHANNEL, (_event, channel: unknown, args: unknown) => dispatch(channel, args));
+export function installIpc(ipcMain: IpcMain, isTrustedSender: (event: IpcMainInvokeEvent) => boolean): void {
+  ipcMain.handle(INVOKE_CHANNEL, (event, channel: unknown, args: unknown) => {
+    if (!isTrustedSender(event)) throw new Error("channel not allowed");
+    return dispatch(channel, args);
+  });
 }
 
 export function resetChannelsForTests(): void {

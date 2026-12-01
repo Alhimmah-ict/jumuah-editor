@@ -1,12 +1,15 @@
-import { app, BrowserWindow, ipcMain, net, protocol, session } from "electron";
+import { app, BrowserWindow, ipcMain, net, protocol, session, type IpcMainInvokeEvent } from "electron";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { installIpc, registerChannel } from "./ipc/handlers";
 
 const APP_SCHEME = "app";
+const APP_ORIGIN = `${APP_SCHEME}://app`; // used for the initial load URL
 const RENDERER_DIR = path.join(__dirname, "..", "renderer");
-const DEV_URL = process.env.JUMUAH_DEV_URL;
+// Dev server is honoured only in unpackaged runs.
+const DEV_URL = !app.isPackaged ? process.env.JUMUAH_DEV_URL : undefined;
+let mainWindow: BrowserWindow | null = null;
 
 const CSP =
   "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -18,28 +21,53 @@ protocol.registerSchemesAsPrivileged([
 registerChannel("app.version", z.undefined(), () => app.getVersion());
 
 function isOwnOrigin(url: string): boolean {
-  if (DEV_URL && url.startsWith(DEV_URL)) return true;
   try {
-    return new URL(url).protocol === `${APP_SCHEME}:`;
+    const u = new URL(url);
+    // Custom schemes report origin "null", so compare scheme and host explicitly.
+    if (u.protocol === `${APP_SCHEME}:` && u.host === "app") return true;
+    return DEV_URL !== undefined && u.origin === new URL(DEV_URL).origin;
   } catch {
     return false;
   }
 }
 
+function isTrustedSender(event: IpcMainInvokeEvent): boolean {
+  const frame = event.senderFrame;
+  if (!mainWindow || !frame) return false;
+  const top = mainWindow.webContents.mainFrame;
+  const isTop = frame.processId === top.processId && frame.routingId === top.routingId;
+  return isTop && isOwnOrigin(frame.url);
+}
+
 function serveRenderer(): void {
   protocol.handle(APP_SCHEME, async (request) => {
-    const { pathname } = new URL(request.url);
-    const rel = decodeURIComponent(pathname).replace(/^\/+/, "") || "index.html";
+    const url = new URL(request.url);
+    if (url.host !== "app") return new Response("Forbidden", { status: 403 });
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(url.pathname);
+    } catch {
+      return new Response("Bad request", { status: 400 });
+    }
+    if (decoded.includes("\\") || decoded.includes("\0")) return new Response("Forbidden", { status: 403 });
+    const rel = decoded.replace(/^\/+/, "") || "index.html";
     const file = path.resolve(RENDERER_DIR, rel);
-    if (path.relative(RENDERER_DIR, file).startsWith("..")) return new Response("Forbidden", { status: 403 });
+    if (!file.startsWith(RENDERER_DIR + path.sep)) return new Response("Forbidden", { status: 403 });
     return net.fetch(pathToFileURL(file).toString());
   });
 }
 
-function applyCsp(): void {
+function applySessionHardening(): void {
+  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  session.defaultSession.setPermissionCheckHandler(() => false);
   if (DEV_URL) return; // the dev server's meta CSP is relaxed for HMR; never used in built apps
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
-    callback({ responseHeaders: { ...details.responseHeaders, "Content-Security-Policy": [CSP] } });
+    const responseHeaders: Record<string, string[]> = {};
+    for (const [name, value] of Object.entries(details.responseHeaders ?? {})) {
+      if (name.toLowerCase() !== "content-security-policy") responseHeaders[name] = value;
+    }
+    responseHeaders["Content-Security-Policy"] = [CSP];
+    callback({ responseHeaders });
   });
 }
 
@@ -55,17 +83,24 @@ function createWindow(): void {
       nodeIntegration: false,
     },
   });
-  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  win.webContents.on("will-navigate", (event, url) => {
-    if (!isOwnOrigin(url)) event.preventDefault();
+  mainWindow = win;
+  win.on("closed", () => {
+    if (mainWindow === win) mainWindow = null;
   });
-  void win.loadURL(DEV_URL ?? `${APP_SCHEME}://app/index.html`);
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  const guard = (event: { url: string; preventDefault(): void }) => {
+    if (!isOwnOrigin(event.url)) event.preventDefault();
+  };
+  win.webContents.on("will-navigate", guard);
+  win.webContents.on("will-frame-navigate", guard);
+  win.webContents.on("will-redirect", guard);
+  void win.loadURL(DEV_URL ?? `${APP_ORIGIN}/index.html`);
 }
 
 void app.whenReady().then(() => {
   serveRenderer();
-  applyCsp();
-  installIpc(ipcMain);
+  applySessionHardening();
+  installIpc(ipcMain, isTrustedSender);
   createWindow();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

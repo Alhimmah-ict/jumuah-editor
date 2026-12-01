@@ -5,7 +5,10 @@ let app: ElectronApplication;
 let page: Page;
 
 test.beforeAll(async () => {
-  app = await electron.launch({ args: [path.join(__dirname, "../../dist/main/main.js")] });
+  app = await electron.launch({
+    args: [path.join(__dirname, "../../dist/main/main.js")],
+    env: Object.fromEntries(Object.entries(process.env).filter(([k, v]) => k !== "JUMUAH_DEV_URL" && v !== undefined)) as Record<string, string>,
+  });
   page = await app.firstWindow();
   await page.waitForLoadState("domcontentloaded");
 });
@@ -61,4 +64,29 @@ test("CSP header and meta are present", async () => {
   expect(csp).not.toMatch(/script-src[^;]*unsafe-inline/);
   const meta = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute("content");
   expect(meta).toContain("default-src 'self'");
+});
+
+test("app:// handler rejects traversal and foreign paths", async () => {
+  const urls = [
+    "app://app/../package.json",
+    "app://app/%2e%2e%2fpackage.json",
+    "app://app/%2e%2e/package.json",
+    "app://app/C:/Windows/win.ini",
+    "app://app/%5c..%5cpackage.json",
+    "app://app/..%5cpackage.json",
+    "app://app/%zz",
+    "app://evil/index.html",
+  ];
+  for (const u of urls) {
+    const out = await page.evaluate(async (url) => {
+      try {
+        const r = await fetch(url);
+        return { status: r.status, body: (await r.text()).slice(0, 200) };
+      } catch (e) {
+        return { status: -1, body: String(e) };
+      }
+    }, u);
+    expect(out.status, u).not.toBe(200);
+    expect(out.body, u).not.toContain('"jumuah-editor-app"');
+  }
 });
