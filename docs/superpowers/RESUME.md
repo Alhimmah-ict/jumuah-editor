@@ -50,7 +50,7 @@
 - **Stage 0 is being executed in subagent-driven mode** (the owner approved it) on git branch `stage-0`.
 - **Ledger (the source of truth for progress):** `.superpowers/sdd/2026-12-01-stage-0-foundations/progress.md` (git-ignored). On resume, read it first, together with `git log --oneline`.
 - **Done and reviewed:** Tasks 0–7 (the engine: RPC, jobs, projects, hwprobe, downloads, ffmpeg tools; 102 engine tests).
-- **In progress:** Task 8 (Electron shell). Implemented in commit 3c7fedb, and the review found 4 Important security issues. Fix round 1 was sent to the implementer. If no newer `fix(app): app:// path guard...` commit exists, re-run fix round 1 with the findings recorded in the ledger and in `task-8-report.md`.
+- **In progress:** Task 8 (Electron shell). Fix round 1 is committed (1de1821). **Next step: the scoped re-review of 3c7fedb..1de1821**, then Task 9.
 - **Next after Task 8:** 9, 10, 13, 11a, 11b, 12, 14, 15a, 15b, 16. Then stop for owner gate O2 (GitHub repo + push consent) before 17a.
 - **How to resume:** run `claude --continue` in this folder, or say "Resume the Jumuah Editor plan". Then re-invoke the `superpowers:subagent-driven-development` skill. It reads the ledger and continues.
 - **Subagent models:** Sonnet for implementers and reviewers (Opus/Fable subagents stalled here).
