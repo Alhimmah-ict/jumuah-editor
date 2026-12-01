@@ -6,15 +6,20 @@ anything outside the standard library here.
 import json
 import platform
 import subprocess
+import sys
 
 MIN_CUDA12_DRIVER = 525
 
 
 def _run_nvidia_smi():
     """Return stdout of nvidia-smi; raises OSError/CalledProcessError/TimeoutExpired."""
+    kwargs = {}
+    if sys.platform == "win32":
+        # Avoid flashing a console window when spawned from the GUI app.
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
     return subprocess.run(
         ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"],
-        capture_output=True, text=True, timeout=10, check=True,
+        capture_output=True, text=True, timeout=10, check=True, **kwargs,
     ).stdout
 
 

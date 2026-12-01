@@ -32,7 +32,11 @@ def test_nvidia_470_is_cpu():
 
 
 def test_no_nvidia_is_cpu():
-    for exc in (FileNotFoundError(), subprocess.TimeoutExpired("nvidia-smi", 10)):
+    for exc in (
+        FileNotFoundError(),
+        subprocess.TimeoutExpired("nvidia-smi", 10),
+        subprocess.CalledProcessError(9, "nvidia-smi"),
+    ):
         assert probe("Linux", "x86_64", smi(exc=exc))["backend"] == "cpu"
     assert probe("Windows", "AMD64", smi(""))["backend"] == "cpu"
     assert probe("Windows", "AMD64", smi("garbage"))["backend"] == "cpu"
