@@ -20,7 +20,7 @@ function Run($exe, $argv, $cwd) {
     if ($argv) { $sp.ArgumentList = $argv }
     $p = Start-Process @sp
     $null = $p.Handle  # cache the handle so ExitCode is readable after exit
-    if (-not $p.WaitForExit(240000)) { $p.Kill(); return @{ Code = -999; Out = ''; Err = 'timeout' } }
+    if (-not $p.WaitForExit(240000)) { & taskkill.exe /T /F /PID $p.Id *> $null; return @{ Code = -999; Out = ''; Err = 'timeout' } }
     return @{ Code = $p.ExitCode; Out = "$(Get-Content $o -Raw -Encoding UTF8)"; Err = "$(Get-Content $e -Raw -Encoding UTF8)" }
   } catch { return @{ Code = -1; Out = ''; Err = $_.Exception.Message } }
 }
@@ -62,20 +62,34 @@ Add-Result 'copied electron.exe spawned directly' (($r.Code -eq 0) -and ($r.Out 
 
 # 5 pinned uv + python 3.12
 $UvBin = Join-Path $Dev 'bin'
-if (-not (Test-Path (Join-Path $UvBin 'uv.exe'))) { & node (Join-Path $Root 'scripts\fetch_uv.mjs') $UvVersion $UvBin }
 $Uv = Join-Path $UvBin 'uv.exe'
 $uvBlocked = $null
-$r = Run $Uv '--version' $Work; Add-Result 'uv --version' ($r.Code -eq 0) ($r.Out + $r.Err)
-if ($r.Code -ne 0) { $uvBlocked = $r }
+$uvFetchFailed = $null
+if (-not (Test-Path $Uv)) {
+  $fr = Run 'node' ((Q (Join-Path $Root 'scripts\fetch_uv.mjs')) + ' ' + $UvVersion + ' ' + (Q $UvBin)) $Work
+  if ($fr.Code -ne 0 -or -not (Test-Path $Uv)) { $uvFetchFailed = "uv fetch failed (exit $($fr.Code): $($fr.Err + $fr.Out))" }
+}
+if ($uvFetchFailed) {
+  Add-Result 'uv fetch' $false $uvFetchFailed
+} else {
+  $r = Run $Uv '--version' $Work; Add-Result 'uv --version' ($r.Code -eq 0) ($r.Out + $r.Err)
+  if ($r.Code -ne 0) { $uvBlocked = $r }
+}
+if (-not $uvFetchFailed) {
 $env:UV_PYTHON_INSTALL_DIR = (Join-Path $Work 'uv-python')
 $r = Run $Uv 'python install 3.12 --python-preference only-managed' $Work
 Add-Result 'uv python install 3.12' ($r.Code -eq 0) ("exit $($r.Code) " + $r.Err)
 if ($r.Code -ne 0 -and -not $uvBlocked) { $uvBlocked = $r }
 $py = Run $Uv 'python find 3.12 --python-preference only-managed' $Work
-$PyExe = ($py.Out).Trim()
-$r = Run $PyExe '-c "import sys;print(sys.version)"' $Work
-Add-Result 'run managed python' ($r.Code -eq 0) ("exit $($r.Code) " + $r.Out + $r.Err)
-if ($r.Code -ne 0 -and -not $uvBlocked) { $uvBlocked = $r }
+$PyExe = ("$($py.Out)").Trim()
+$PyOk = ($py.Code -eq 0) -and $PyExe -and (Test-Path $PyExe)
+if (-not $PyOk) {
+  Add-Result 'uv python find 3.12' $false ("exit $($py.Code) path='$PyExe' " + $py.Err + ' (python runs and 6b skipped)')
+} else {
+  $r = Run $PyExe '-c "import sys;print(sys.version)"' $Work
+  Add-Result 'run managed python' ($r.Code -eq 0) ("exit $($r.Code) " + $r.Out + $r.Err)
+  if ($r.Code -ne 0 -and -not $uvBlocked) { $uvBlocked = $r }
+}
 
 # 6 venv + numpy/onnxruntime under %LOCALAPPDATA%\Jumuah Editor Test
 $Venv = Join-Path $env:LOCALAPPDATA 'Jumuah Editor Test\venv'
@@ -91,14 +105,17 @@ Add-Result 'import numpy + onnxruntime (.pyd loads)' ($r.Code -eq 0) ("exit $($r
 if ($r.Code -ne 0 -and -not $uvBlocked) { $uvBlocked = $r }
 
 # 6b informational: same packages installed with --target into the managed python (no venv launcher exe)
-$Tgt = Join-Path $env:LOCALAPPDATA 'Jumuah Editor Test\target'
-if (Test-Path $Tgt) { Remove-Item $Tgt -Recurse -Force }
-$r = Run $Uv ('pip install --python ' + (Q $PyExe) + ' --target ' + (Q $Tgt) + ' numpy onnxruntime') $Work
-Add-Result '6b (info) uv pip install --target via managed python' ($r.Code -eq 0) ("exit $($r.Code) " + (Cut $r.Err 200))
-$env:PYTHONPATH = $Tgt
-$r = Run $PyExe '-c "import numpy,onnxruntime;print(numpy.__version__,onnxruntime.__version__)"' $Work
-$env:PYTHONPATH = $null
-Add-Result '6b (info) import numpy + onnxruntime from --target' ($r.Code -eq 0) ("exit $($r.Code) " + $r.Out + $r.Err)
+if ($PyOk) {
+  $Tgt = Join-Path $env:LOCALAPPDATA 'Jumuah Editor Test\target'
+  if (Test-Path $Tgt) { Remove-Item $Tgt -Recurse -Force }
+  $r = Run $Uv ('pip install --python ' + (Q $PyExe) + ' --target ' + (Q $Tgt) + ' numpy onnxruntime') $Work
+  Add-Result '6b (info) uv pip install --target via managed python' ($r.Code -eq 0) ("exit $($r.Code) " + (Cut $r.Err 200))
+  $env:PYTHONPATH = $Tgt
+  $r = Run $PyExe '-c "import numpy,onnxruntime;print(numpy.__version__,onnxruntime.__version__)"' $Work
+  $env:PYTHONPATH = $null
+  Add-Result '6b (info) import numpy + onnxruntime from --target' ($r.Code -eq 0) ("exit $($r.Code) " + $r.Out + $r.Err)
+}
+}  # end if (-not $uvFetchFailed)
 
 # 7 ffmpeg (gyan.dev essentials)
 $FfDir = Join-Path $Dev 'ffmpeg'
@@ -122,14 +139,17 @@ if ($Ff) {
 # 8 Node spawn of known-blocked binary
 $Blocked = Join-Path $HOME '.claude\skills\gstack\browse\dist\browse.exe'
 $js = Join-Path $Work 'spawn.cjs'
-Set-Content $js "const {spawnSync,spawn}=require('child_process');const p=process.argv[2];const s=spawnSync(p,['--version']);console.log('spawnSync status='+s.status+' error.code='+(s.error&&s.error.code)+' errno='+(s.error&&s.error.errno)+' msg='+(s.error&&s.error.message));const c=spawn(p,['--version']);c.on('error',e=>console.log('spawn async error.code='+e.code+' errno='+e.errno+' syscall='+e.syscall+' msg='+e.message));c.on('exit',(code,sig)=>console.log('spawn async exit code='+code+' sig='+sig));" -Encoding ascii
-if (Test-Path $Blocked) {
-  $r = Run 'node' ((Q $js) + ' ' + (Q $Blocked)) $Work
-  Add-Result 'node spawn of known-blocked browse.exe (informational sample)' $true ($r.Out + $r.Err)
-} else { Add-Result 'node spawn of known-blocked browse.exe (informational sample)' $true "browse.exe not present at $Blocked (no sample)" }
+Set-Content $js "const {spawnSync,spawn}=require('child_process');const p=process.argv[2];const s=spawnSync(p,['--version'],{timeout:20000});if(s.error){console.log('BLOCKED spawnSync error.code='+s.error.code+' errno='+s.error.errno+' syscall='+s.error.syscall);}else{console.log('OK spawnSync status='+s.status);}const c=spawn(p,['--version']);c.on('error',e=>console.log('async spawn error.code='+e.code+' errno='+e.errno+' syscall='+e.syscall));c.on('exit',(code,sig)=>console.log('async exit code='+code+' sig='+sig));setTimeout(()=>{try{c.kill()}catch(e){}},20000).unref();" -Encoding ascii
+function Test-NodeSpawn($label, $path) {
+  if (-not $path -or -not (Test-Path $path)) { Add-Result $label $true "not present at $path (no sample)"; return }
+  $r = Run 'node' ((Q $js) + ' ' + (Q $path)) $Work
+  Add-Result $label (-not ($r.Out -match 'BLOCKED') -and -not ($r.Out -match 'async spawn error')) ($r.Out + $r.Err)
+}
+Test-NodeSpawn 'node spawn of browse.exe (known ASR-blocked earlier)' $Blocked
+Test-NodeSpawn 'node spawn of venv Scripts\python.exe' $VPy
 
 # 9 blocked-child-via-uv sample
-if ($uvBlocked) { Add-Result 'uv blocked-child sample' $true ("uv exit code=$($uvBlocked.Code) stderr=" + $uvBlocked.Err) }
+if ($uvBlocked) { Add-Result 'uv blocked-child sample' $false ("uv exit code=$($uvBlocked.Code) stderr=" + $uvBlocked.Err) }
 else { Add-Result 'uv blocked-child sample' $true 'not applicable: items 5-6 not blocked' }
 
 Write-Host "`n==== SUMMARY ===="

@@ -27,17 +27,17 @@ uv sha256 of the exe on disk: FEFEDDA0E0364B3513C6D643463BFF9BD376F02340465ABDF6
 | 5 | pinned uv `--version` | ok | uv 0.13.11 |
 | 5 | `uv python install 3.12` + run managed python | ok | CPython 3.12.16, runs (`sys.version` printed) |
 | 6 | `uv venv` under `%LOCALAPPDATA%\Jumuah Editor Test\venv` | ok (creates) | |
-| 6 | **venv `Scripts\python.exe` (run it / `uv pip install` into the venv)** | **BLOCKED** | see below |
-| 6 | import numpy + onnxruntime in that venv | **BLOCKED** | cannot start venv python: `Toegang geweigerd.` (Access denied) |
+| 6 | venv `Scripts\python.exe` (run it / `uv pip install` into the venv) | ok on re-run 4 (BLOCKED on runs 1-3) | see below |
+| 6 | import numpy + onnxruntime in that venv | ok on re-run 4 (BLOCKED on runs 1-3) | numpy 2.5.5, onnxruntime 1.32.0; runs 1-3: `Toegang geweigerd.` (Access denied) |
 | 6b | info: `uv pip install --python <managed python> --target <dir> numpy onnxruntime`, then import | ok | numpy 2.5.5, onnxruntime 1.32.0 (.pyd DLLs load fine) |
 | 7 | `ffmpeg -version` | ok | ffmpeg 9.1-essentials_build-www.gyan.dev |
 | 7 | 1 s testsrc -> libx264 -> null | ok | exit 0 |
 | 8 | Node spawn of `~/.claude/skills/gstack/browse/dist/browse.exe` | ok (not blocked now) | `spawnSync status=0, error undefined`; async exit code 0. On this run the file is no longer blocked (96480768 bytes). |
-| 9 | uv blocked-child sample | recorded | see below |
+| 9 | uv blocked-child sample | not applicable on re-run 4 (n/a); recorded from runs 1-3 | see below |
 
-Items 1-5, 7 pass. Item 6 (venv) is blocked at the venv launcher, with a working alternative (6b).
+Final scripted run (fix round 1): all items ok, including venv python.exe spawned from Node (`OK spawnSync status=0`). The venv launcher was BLOCKED in three earlier runs of the same day (hand-confirmed below) and then ran fine in the final run with no change to the machine settings, so the block looks intermittent (consistent with a Defender cloud/prevalence verdict that expired). Treat item 6 as flaky, not fixed; the script now records `BLOCKED` automatically if it recurs, with err.code/errno and uv exit code/stderr.
 
-## Blocked item: venv python.exe (ASR / access denied)
+## Earlier-observed block: venv python.exe (ASR / access denied, runs 1-3, not reproduced in run 4)
 
 The 46 KB `python.exe` / `pythonw.exe` that `uv venv` writes to `...\venv\Scripts\` cannot be executed. The managed interpreter that uv installs (`...\cpython-3.12.16-windows-x86_64-none\python.exe`) runs fine, and so do all `.pyd` DLLs under it.
 
@@ -61,4 +61,5 @@ Not blocked: copied `electron.exe` (item 4), because it carries a well-known pub
 - Task 12 (provisioning): do not rely on `uv venv` for the engine environment on this laptop. Either (a) call the managed python directly and install with `uv pip install --python <managed python> --target <dir>` (6b, works), or (b) owner request O1 for an ASR exclusion on `%LOCALAPPDATA%\Jumuah Editor\...\Scripts\python.exe` (not requested by this task).
 - `uv python install` emits a harmless warning: executable `C:\Users\SCO LAPTOP\.local\bin\python3.12.exe` already exists and is not managed by uv. Use `--no-bin` (or `UV_PYTHON_INSTALL_BIN=0`) in provisioning.
 - Runs used `UV_PYTHON_INSTALL_DIR` inside the temp dir; `uv python find` returns a path under it.
-- Gate status: not all items are `ok` (item 6 venv). Owner decision needed on O1 vs. the `--target` approach.
+- Gate status: all items ok on the final run, but item 6 was blocked earlier the same day. Treat as intermittent; keep the `--target` fallback in Task 12 and re-run `tooling_check.ps1` before relying on venvs.
+
