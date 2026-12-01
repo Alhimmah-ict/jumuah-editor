@@ -1,0 +1,39 @@
+LICENSE
+  s_1dd5fd9a3d50c1::t_fbb45a411010e8 1-21
+NOTICE
+  s_1dd5fd9a3d50c1::t_fbb45a411010e8 1-6
+locks/ffmpeg.lock.json
+  s_1dd5fd9a3d50c1::t_fbb45a411010e8 1
+licenses/register.json
+  s_1dd5fd9a3d50c1::t_fbb45a411010e8 1
+locks/models.lock.json
+  s_1dd5fd9a3d50c1::t_fbb45a411010e8 1
+README.md
+  s_1dd5fd9a3d50c1::t_fbb45a411010e8 1-12
+scripts/check_licenses.py
+  s_1dd5fd9a3d50c1::t_297f23bb1c8ce7 1-87
+scripts/dev-py.ps1
+  s_1dd5fd9a3d50c1::t_fbb45a411010e8 1-27
+scripts/dev-py.sh
+  s_1dd5fd9a3d50c1::t_fbb45a411010e8 1-34
+.gitignore
+  s_1dd5fd9a3d50c1::t_fbb45a411010e8 12
+scripts/tests/test_check_licenses.py
+  s_1dd5fd9a3d50c1::t_fbb45a411010e8 1-46
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "088ffe1f29d8615d1368da110f371015d1c09150",
+  "prompts": {},
+  "sessions": {
+    "s_1dd5fd9a3d50c1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "958a9899-5cf1-47f1-8772-b3c6e08b3e38",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Dawah <ict@alhimmah.nl>"
+    }
+  }
+}
