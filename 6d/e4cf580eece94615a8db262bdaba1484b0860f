@@ -1,0 +1,24 @@
+engine/tests/test_rpc.py
+  s_1dd5fd9a3d50c1::t_b455b7b490b755 14
+  s_1dd5fd9a3d50c1::t_011803d33e09fd 120-152
+engine/src/jumuah_engine/rpc.py
+  s_1dd5fd9a3d50c1::t_fa473c4c216f6c 85-92,94,97-98,100-101,105
+  s_1dd5fd9a3d50c1::t_a5bfad4a6ffd98 5
+  s_1dd5fd9a3d50c1::t_b8141c660a6d32 24-31
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6de4cf580eece94615a8db262bdaba1484b0860f",
+  "prompts": {},
+  "sessions": {
+    "s_1dd5fd9a3d50c1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "958a9899-5cf1-47f1-8772-b3c6e08b3e38",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Dawah <ict@alhimmah.nl>"
+    }
+  }
+}
