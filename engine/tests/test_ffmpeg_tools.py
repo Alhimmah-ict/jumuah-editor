@@ -87,6 +87,42 @@ def test_reinstall_uses_fresh_dir(tmp_path):
         ft.install(c, "zip", dest)
 
 
+@pytest.mark.parametrize("name", ["..zip", ".zip", "...zip", ".tar.xz"])
+def test_degenerate_archive_names_rejected(tmp_path, name):
+    dest = tmp_path / "work" / "dest"
+    dest.mkdir(parents=True)
+    keep = dest / "keep.txt"
+    keep.write_text("k")
+    sibling = tmp_path / "work" / "sibling.txt"
+    sibling.write_text("s")
+    arc = tmp_path / name
+    if name.endswith(".zip"):
+        make_zip(arc, {"ffmpeg": b"x", "ffprobe": b"y"})
+        kind = "zip"
+    else:
+        _tar(arc, [("ffmpeg", "file", b"x"), ("ffprobe", "file", b"y")])
+        kind = "tar.xz"
+    with pytest.raises(ValueError):
+        ft.install(arc, kind, dest)
+    assert keep.exists() and sibling.exists() and dest.is_dir()
+
+
+def test_failed_reinstall_keeps_working_build(tmp_path):
+    dest = tmp_path / "dest"
+    good = tmp_path / "build.zip"
+    make_zip(good, {f"bin/ffmpeg{EXE}": b"G", f"bin/ffprobe{EXE}": b"G"})
+    ffm, ffp = ft.install(good, "zip", dest)
+    before = (dest / "paths.json").read_text(encoding="utf-8")
+    for bad_members in ({"../evil": b"x", "ffmpeg": b"x", "ffprobe": b"x"}, {"ffmpeg": b"x"}):
+        make_zip(good, bad_members)  # same archive name, now broken
+        with pytest.raises((ValueError, FileNotFoundError)):
+            ft.install(good, "zip", dest)
+        assert ffm.read_bytes() == b"G" and ffp.is_file()
+        assert (dest / "paths.json").read_text(encoding="utf-8") == before
+        assert not (dest / ".tmp-build").exists()
+    assert ft.load_paths(dest) == (ffm, ffp)
+
+
 def _tar(path, members):
     with tarfile.open(path, "w:xz") as t:
         for name, kind, data in members:

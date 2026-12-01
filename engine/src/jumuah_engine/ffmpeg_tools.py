@@ -66,24 +66,36 @@ def install(archive: Path, kind: str, dest: Path, require_both: bool = True):
     merged with what is already recorded in paths.json (missing -> None)."""
     archive, dest = Path(archive), Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
-    tree = dest
     if kind in ("zip", "tar.xz"):
-        # Fresh per-archive directory: stale binaries from an older build can never
-        # be found, and a failed/unsafe extraction leaves nothing behind.
         stem = archive.name.removesuffix(".xz").removesuffix(".tar").removesuffix(".zip")
-        tree = dest / stem
-        shutil.rmtree(tree, ignore_errors=True)
-        tree.mkdir()
+        if stem in ("", ".", "..") or "/" in stem or chr(92) in stem:
+            raise ValueError(f"unsafe archive name: {archive.name}")
+        tree, tmp = dest / stem, dest / f".tmp-{stem}"
+        for d in (tree, tmp):
+            if d.resolve().parent != dest.resolve():
+                raise ValueError(f"unsafe archive name: {archive.name}")
+        # Extract beside the target first; the old build is only replaced once the
+        # new one extracted and contains what is required.
+        shutil.rmtree(tmp, ignore_errors=True)
+        tmp.mkdir()
         try:
-            (_extract_zip if kind == "zip" else _extract_tar)(archive, tree)
-        except BaseException:
+            (_extract_zip if kind == "zip" else _extract_tar)(archive, tmp)
+            ffm, ffp = _find(tmp, "ffmpeg"), _find(tmp, "ffprobe")
+            if require_both and not (ffm and ffp):
+                raise FileNotFoundError("ffmpeg/ffprobe not found in archive")
             shutil.rmtree(tree, ignore_errors=True)
+            tmp.rename(tree)
+        except BaseException:
+            shutil.rmtree(tmp, ignore_errors=True)
             raise
-    elif kind != "none":
+        ffm = tree / ffm.relative_to(tmp) if ffm else None
+        ffp = tree / ffp.relative_to(tmp) if ffp else None
+    elif kind == "none":
+        ffm, ffp = _find(dest, "ffmpeg"), _find(dest, "ffprobe")
+        if require_both and not (ffm and ffp):
+            raise FileNotFoundError("ffmpeg/ffprobe not found in archive")
+    else:
         raise ValueError(f"unknown archive kind: {kind}")
-    ffm, ffp = _find(tree, "ffmpeg"), _find(tree, "ffprobe")
-    if require_both and not (ffm and ffp):
-        raise FileNotFoundError("ffmpeg/ffprobe not found in archive")
     if not _WIN:
         for p in (ffm, ffp):
             if p:
