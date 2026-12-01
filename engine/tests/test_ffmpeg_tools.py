@@ -1,6 +1,6 @@
+import io
 import json
 import os
-import io
 import subprocess
 import sys
 import tarfile
