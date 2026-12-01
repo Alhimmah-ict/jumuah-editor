@@ -1,0 +1,37 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "jumuah-engine"
+version = "0.1.0"
+description = "Jumuah Editor engine (JSON-RPC over stdio)"
+requires-python = "==3.12.*"
+license = "MIT"
+dependencies = ["obsws-python"]
+
+[project.optional-dependencies]
+mlx = []
+cuda12 = []
+cpu = []
+
+[dependency-groups]
+dev = ["pytest", "ruff", "websockets"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/jumuah_engine"]
+
+[tool.uv]
+conflicts = [[{ extra = "mlx" }, { extra = "cuda12" }, { extra = "cpu" }]]
+environments = [
+  "sys_platform == 'darwin' and platform_machine == 'arm64'",
+  "sys_platform == 'win32' and platform_machine == 'AMD64'",
+  "sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
