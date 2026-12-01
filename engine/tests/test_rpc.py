@@ -150,3 +150,12 @@ def test_secret_scrubbed_from_error_message():
     assert "hunter2" not in raw
     assert out[0]["error"]["message"] == "bad ***"
     assert out[0]["error"]["data"]["type"] == "ValueError"
+
+
+def test_unserializable_result_returns_error_and_keeps_serving():
+    registry = {"bad": lambda: {"x": object()}, "ok": lambda: 1}
+    out, _ = run(registry, [req("bad", id_=1), req("ok", id_=2)])
+    assert out[0]["id"] == 1
+    assert out[0]["error"]["code"] == -32000
+    assert out[0]["error"]["data"]["type"] == "TypeError"
+    assert out[1]["result"] == 1

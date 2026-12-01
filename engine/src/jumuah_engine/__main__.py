@@ -19,7 +19,9 @@ def main(argv: list[str]) -> int:
         print(json.dumps(result))
         return 0 if result["ok"] else 1
     if cmd == "serve":
-        Server(default_registry(), sys.stdin, sys.stdout).serve()
+        server = Server({}, sys.stdin, sys.stdout)
+        server.registry = default_registry(notify=server.notify)
+        server.serve()
         return 0
     print(f"unknown command: {cmd}", file=sys.stderr)
     return 2

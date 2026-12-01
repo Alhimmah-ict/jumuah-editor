@@ -106,4 +106,8 @@ class Server:
                             {"type": type(e).__name__})
             return
         if has_id:
-            self._write({"jsonrpc": "2.0", "id": id_, "result": result})
+            try:
+                self._write({"jsonrpc": "2.0", "id": id_, "result": result})
+            except (TypeError, ValueError) as e:  # result is not JSON-serializable
+                self._error(id_, SERVER_ERROR, _scrub(str(e), secrets) or "TypeError",
+                            {"type": "TypeError"})
