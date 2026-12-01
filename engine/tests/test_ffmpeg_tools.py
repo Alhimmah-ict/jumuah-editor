@@ -1,0 +1,132 @@
+import json
+import os
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from jumuah_engine import ffmpeg_tools as ft
+from jumuah_engine.methods import ffmpeg_registry, projects_registry
+
+EXE = ".exe" if sys.platform == "win32" else ""
+NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def make_zip(path, members):
+    with zipfile.ZipFile(path, "w") as z:
+        for name, data in members.items():
+            z.writestr(name, data)
+
+
+def test_install_extracts_and_writes_paths(tmp_path):
+    z = tmp_path / "a.zip"
+    make_zip(z, {f"build-1/bin/ffmpeg{EXE}": b"x", f"build-1/bin/ffprobe{EXE}": b"y"})
+    dest = tmp_path / "dest dir é"
+    ffm, ffp = ft.install(z, "zip", dest)
+    assert ffm.name == f"ffmpeg{EXE}" and ffm.read_bytes() == b"x"
+    assert ffp.name == f"ffprobe{EXE}" and ffp.is_file()
+    data = json.loads((dest / "paths.json").read_text(encoding="utf-8"))
+    assert data == {"ffmpeg": str(ffm), "ffprobe": str(ffp)}
+    assert ft.load_paths(dest) == (ffm, ffp)
+
+
+def test_install_rejects_zip_slip(tmp_path):
+    z = tmp_path / "bad.zip"
+    make_zip(z, {"../evil.txt": b"x", f"ffmpeg{EXE}": b"x", f"ffprobe{EXE}": b"y"})
+    with pytest.raises(ValueError):
+        ft.install(z, "zip", tmp_path / "dest")
+    assert not (tmp_path / "evil.txt").exists()
+
+
+def test_install_missing_binary_fails_unless_partial(tmp_path):
+    z = tmp_path / "a.zip"
+    make_zip(z, {"ffmpeg": b"x", "__MACOSX/._ffmpeg": b"junk"})
+    with pytest.raises(FileNotFoundError):
+        ft.install(z, "zip", tmp_path / "d1")
+    ffm, ffp = ft.install(z, "zip", tmp_path / "d2", require_both=False)
+    assert ffm.is_file() and ffp is None
+    z2 = tmp_path / "b.zip"
+    make_zip(z2, {"ffprobe": b"y"})
+    ffm2, ffp2 = ft.install(z2, "zip", tmp_path / "d2", require_both=False)
+    assert ffm2 == ffm and ffp2.is_file()  # merged with the earlier install
+    assert ft.load_paths(tmp_path / "d2") == (ffm, ffp2)
+
+
+def test_load_paths_missing(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        ft.load_paths(tmp_path)
+
+
+def test_probe_duration_placeholder_without_paths(tmp_path):
+    reg = projects_registry(tmp_path / "data", tmp_path / "lib")
+    # nothing installed -> ffprobe not configured
+    src = tmp_path / "s.mkv"
+    src.write_bytes(b"abc")
+    with pytest.raises(NotImplementedError, match="ffprobe not configured"):
+        reg["projects.import"](str(src), "2026-11-27")
+
+
+# ---- real-binary tests -------------------------------------------------
+_D = os.environ.get("JUMUAH_FFMPEG_DIR")
+real = pytest.mark.skipif(not _D, reason="JUMUAH_FFMPEG_DIR not set")
+
+
+@pytest.fixture
+def bins():
+    d = Path(_D)
+    return d / f"ffmpeg{EXE}", d / f"ffprobe{EXE}"
+
+
+@real
+def test_libx264_detected(bins):
+    enc = ft.detect_encoders(bins[0])
+    assert set(enc) == {"h264_videotoolbox", "h264_nvenc", "h264_qsv", "libx264"}
+    assert all(isinstance(v, bool) for v in enc.values())
+    assert enc["libx264"] is True
+    print("encoders:", enc)
+
+
+@real
+def test_unknown_encoder_false(bins):
+    assert ft.probe_encoder(bins[0], "no_such_encoder") is False
+
+
+@real
+def test_ffprobe_duration(bins, tmp_path):
+    d = tmp_path / "a b é"
+    d.mkdir()
+    clip = d / "clip é.mp4"
+    subprocess.run(
+        [str(bins[0]), "-nostdin", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+         "testsrc=size=320x240:rate=25", "-t", "3", "-pix_fmt", "yuv420p", "-c:v", "libx264",
+         str(clip)], check=True, timeout=60, creationflags=NOWIN)
+    assert abs(ft.ffprobe_duration(bins[1], clip) - 3) < 0.1
+
+
+@real
+def test_filters_present(bins):
+    r = ft.has_filters(bins[0], ["loudnorm", "subtitles", "no_such_filter"])
+    assert r["loudnorm"] is True and r["no_such_filter"] is False
+    assert isinstance(r["subtitles"], bool)
+
+
+@real
+def test_rpc_capabilities_and_real_probe(bins, tmp_path):
+    data = tmp_path / "data"
+    ft.install_existing(bins[0], bins[1], data / "ffmpeg")
+    reg = ffmpeg_registry(data)
+    caps = reg["ffmpeg.capabilities"]()
+    assert caps["encoders"]["libx264"] is True and "loudnorm" in caps["filters"]
+    assert abs(projects_probe(data, bins, tmp_path) - 3) < 0.1
+
+
+def projects_probe(data, bins, tmp_path):
+    from jumuah_engine.methods import make_probe
+    clip = tmp_path / "c.mp4"
+    subprocess.run(
+        [str(bins[0]), "-nostdin", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+         "testsrc=size=320x240:rate=25", "-t", "3", "-pix_fmt", "yuv420p", "-c:v", "libx264",
+         str(clip)], check=True, timeout=60, creationflags=NOWIN)
+    return make_probe(data)(clip)

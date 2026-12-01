@@ -1,1 +1,62 @@
-[]
+[
+  {
+    "name": "ffmpeg-win64-gpl",
+    "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-N-129410-g7deb6639f9-win64-gpl.zip",
+    "sha256": "18fbb8bf7aea6afd9defd850778e71f5944131b7cab49f5e32931fe8826a3822",
+    "size": 205975192,
+    "spdx": "GPL-3.0-or-later",
+    "license_source": "https://ffmpeg.org/legal.html",
+    "platforms": [
+      "win32-x64"
+    ],
+    "backend": "any",
+    "kind": "ffmpeg",
+    "archive": "zip"
+  },
+  {
+    "name": "ffmpeg-linux64-gpl",
+    "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-N-129410-g7deb6639f9-linux64-gpl.tar.xz",
+    "sha256": "d6f0959892078e58b7e1c7f90c00a8385c69bbcbfbce7a26f53892523ab972d7",
+    "size": 64746304,
+    "spdx": "GPL-3.0-or-later",
+    "license_source": "https://ffmpeg.org/legal.html",
+    "platforms": [
+      "linux-x64"
+    ],
+    "backend": "any",
+    "kind": "ffmpeg",
+    "archive": "tar.xz"
+  },
+  {
+    "name": "ffmpeg-macos-arm64-osxexperts",
+    "url": "https://www.osxexperts.net/ffmpeg91arm.zip",
+    "sha256": "2d645bb619ba294ae7a4f7a01aa251d549610bfdcd82c7ec03fc963afcb59d5a",
+    "size": 28645875,
+    "spdx": "GPL-3.0-or-later",
+    "license_source": "https://ffmpeg.org/legal.html",
+    "platforms": [
+      "darwin-arm64"
+    ],
+    "backend": "any",
+    "kind": "ffmpeg",
+    "archive": "zip",
+    "verified": false,
+    "note": "videotoolbox/arnndn/subtitles not yet verified on MacBook (Task 20)"
+  },
+  {
+    "name": "ffprobe-macos-arm64-osxexperts",
+    "url": "https://www.osxexperts.net/ffprobe91arm.zip",
+    "sha256": "32e8c86f5373dacdfddb30724342b11ef07dfdbfaa2f8062912e8d719f979c7e",
+    "size": 28506341,
+    "spdx": "GPL-3.0-or-later",
+    "license_source": "https://ffmpeg.org/legal.html",
+    "platforms": [
+      "darwin-arm64"
+    ],
+    "backend": "any",
+    "kind": "ffmpeg",
+    "archive": "zip",
+    "verified": false,
+    "note": "videotoolbox/arnndn/subtitles not yet verified on MacBook (Task 20)"
+  }
+]

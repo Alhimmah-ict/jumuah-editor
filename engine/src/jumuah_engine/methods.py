@@ -9,7 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import __version__
+from . import __version__, ffmpeg_tools
 from .jobs import Handler, JobStore, Runner
 from .projects import Library
 
@@ -71,6 +71,43 @@ def _no_ffprobe(_path: Path) -> float:
     raise NotImplementedError("ffprobe not configured")
 
 
+def _data_base(data_dir: str | Path | None) -> Path:
+    return Path(data_dir or os.environ.get("JUMUAH_DATA_DIR") or os.getcwd())
+
+
+def make_probe(data_dir: str | Path | None = None) -> Callable[[Path], float]:
+    """Duration probe: real ffprobe once <data dir>/ffmpeg/paths.json exists (checked
+    on every call, so an install after startup is picked up), else not configured."""
+    def probe(path: Path) -> float:
+        ffdir = _data_base(data_dir) / "ffmpeg"
+        if not (ffdir / "paths.json").is_file():
+            return _no_ffprobe(path)
+        return ffmpeg_tools.ffprobe_duration(ffmpeg_tools.load_paths(ffdir)[1], path)
+    return probe
+
+
+CAPABILITY_FILTERS = ("arnndn", "subtitles", "loudnorm")
+
+
+def ffmpeg_registry(data_dir: str | Path | None = None) -> dict[str, Callable[..., Any]]:
+    """ffmpeg.capabilities -> {encoders, filters}, from real test encodes. Cached after
+    the first successful probe."""
+    state: dict[str, Any] = {}
+    lock = threading.Lock()
+
+    def capabilities() -> dict[str, Any]:
+        with lock:
+            if "caps" not in state:
+                ffm, _ = ffmpeg_tools.load_paths(_data_base(data_dir) / "ffmpeg")
+                state["caps"] = {
+                    "encoders": ffmpeg_tools.detect_encoders(ffm),
+                    "filters": ffmpeg_tools.has_filters(ffm, CAPABILITY_FILTERS),
+                }
+            return state["caps"]
+
+    return {"ffmpeg.capabilities": capabilities}
+
+
 def projects_registry(
     data_dir: str | Path | None = None,
     library_dir: str | Path | None = None,
@@ -78,7 +115,7 @@ def projects_registry(
 ) -> dict[str, Callable[..., Any]]:
     """projects.* and artifacts.* RPC methods. The DB (projects.db) lives in `data_dir`
     / JUMUAH_DATA_DIR / cwd; the library root is `library_dir` / JUMUAH_LIBRARY_DIR /
-    <data dir>/library. Opened lazily. `probe` is injected (ffprobe arrives in Task 7)."""
+    <data dir>/library. Opened lazily. `probe` is injectable; the default uses ffprobe when installed."""
     state: dict[str, Library] = {}
     init_lock = threading.Lock()
 
@@ -87,7 +124,8 @@ def projects_registry(
             if "lib" not in state:
                 base = Path(data_dir or os.environ.get("JUMUAH_DATA_DIR") or os.getcwd())
                 root = library_dir or os.environ.get("JUMUAH_LIBRARY_DIR") or base / "library"
-                state["lib"] = Library(root, base / "projects.db", probe or _no_ffprobe)
+                state["lib"] = Library(root, base / "projects.db",
+                                   probe or make_probe(base))
             return state["lib"]
 
     def list_() -> list[dict[str, Any]]:
@@ -118,4 +156,5 @@ def default_registry(
     reg: dict[str, Callable[..., Any]] = {"engine.ping": ping, "engine.selftest": selftest}
     reg.update(jobs_registry(notify or (lambda m, p: None), handlers, data_dir))
     reg.update(projects_registry(data_dir))
+    reg.update(ffmpeg_registry(data_dir))
     return reg
