@@ -1,0 +1,11 @@
+node_modules/
+dist/
+out/
+.venv/
+__pycache__/
+test-media/
+*.mp4
+*.mkv
+*.mov
+*.wav
+.superpowers/
