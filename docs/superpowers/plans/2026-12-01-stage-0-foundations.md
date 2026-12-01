@@ -27,7 +27,12 @@ It also includes the spikes that de-risk Stage 1: the tooling check, YouTube, an
 ## Global Constraints
 
 - **Minimum OS:** macOS 14+, Windows 10 22H2+ (build ≥ 19045) / 11, Linux glibc ≥ 2.28.
-- **Python 3.12**, installed only by the bundled, pinned uv (`--python-preference only-managed`).
+- **Python 3.12**, installed only by the bundled, pinned uv (`--python-preference only-managed`, plus `--no-bin` for `uv python install`).
+- **No virtualenvs, on any OS.** Task 0 found that ASR blocks the venv `Scripts\python.exe` that uv creates (`EPERM`, errno −4048; uv reports "Toegang geweigerd (os error 5)"), while the managed `python.exe` itself runs.
+  - **Engine dependencies** are installed with `uv pip install --target <deps dir> --python <managed python> --require-hashes -r <requirements exported from uv.lock via uv export --frozen>`.
+  - **The engine runs** as `<managed python> -m jumuah_engine` with `PYTHONPATH=<engine src>;<deps dir>`.
+  - **Development:** `scripts/dev-py.ps1` and `scripts/dev-py.sh` (created in Task 1) do the same into `engine/.deps` (gitignored). **Wherever a task says `uv run X`, use `scripts/dev-py -m X`.**
+  - **uv location:** the pinned uv lives at `%LOCALAPPDATA%\Jumuah Editor Dev\bin\uv.exe` (Task 0), and ffmpeg for development at `%LOCALAPPDATA%\Jumuah Editor Dev\ffmpeg\`.
 - **Repo:** public MIT. No secrets in git. **No AGPL anywhere. No GPL inside the `app/` or `engine/` dependency trees. No non-commercial or gated model weights.**
 - **ffmpeg/ffprobe** run only as separate processes, downloaded at runtime, pinned in `locks/ffmpeg.lock.json`, and **never bundled in the installer**.
 - Every download is listed in a lock file: `url, sha256, size, spdx, license_source, platforms, backend, kind`.
@@ -135,7 +140,14 @@ It also includes the spikes that de-risk Stage 1: the tooling check, YouTube, an
   - **The lock entry schema:** `{name, url, sha256 (64 hex), size: int, spdx, license_source (url), platforms: ["darwin-arm64"|"win32-x64"|"linux-x64"], backend: "any"|"mlx"|"cuda12"|"cpu", kind: "model"|"ffmpeg"|"python-mirror", archive: "none"|"zip"|"tar.xz"}`
   - `check(entries: list[dict], kind: str) -> list[str]`, which returns violations.
 
-- [ ] **Step 1:** `git init`. `.gitignore` covers `node_modules/ dist/ out/ .venv/ __pycache__/ test-media/ *.mp4 *.mkv *.mov *.wav`.
+- [ ] **Step 0:** Create `scripts/dev-py.ps1` and `scripts/dev-py.sh`. Each one:
+  1. finds the pinned uv (`%LOCALAPPDATA%\Jumuah Editor Dev\bin\uv.exe` on Windows, otherwise `uv` on PATH);
+  2. ensures the managed Python 3.12 exists (`uv python install 3.12 --no-bin`);
+  3. if `engine/uv.lock` exists and has changed since the last run (its hash is stored in `engine/.deps/.lockhash`), exports requirements (`uv export --frozen --no-emit-project --group dev`) and runs `uv pip install --target engine/.deps --python <managed> -r …`;
+  4. execs `<managed python> <args>` with `PYTHONPATH=engine/src<pathsep>engine/.deps<pathsep>eval<pathsep>scripts`.
+
+  Without `engine/uv.lock`, step 3 installs only `pytest` into `engine/.deps`. Add `engine/.deps/` to `.gitignore`. **No venv is ever created.**
+- [ ] **Step 1:** The repo already exists (the controller set it up). Keep the existing `.gitignore` lines, and make sure it covers `node_modules/ dist/ out/ .venv/ __pycache__/ test-media/ *.mp4 *.mkv *.mov *.wav`.
 - [ ] **Step 2: Write the failing tests:**
   - `test_rejects_missing_spdx`
   - `test_rejects_agpl` (the violation contains "AGPL")
@@ -460,14 +472,15 @@ It also includes the spikes that de-risk Stage 1: the tooling check, YouTube, an
   - `current.json` schema: `{version, path, backend, python, previous: {version, path, backend, python} | null}`, written via **temp file + `fs.rename`**.
   - `provision(version, deps): Promise<{backend, enginePath}>`. The steps, each reported via `setup.progress`, with **`blockReason()` re-checked before every step** (deferred → state `deferred`, resumed later):
     1. `preflight`
-    2. `uv python install 3.12 --python-preference only-managed --native-tls`
+    2. `uv python install 3.12 --no-bin --python-preference only-managed --native-tls`
     3. `<python> <resources>/engine/src/jumuah_engine/hwprobe.py`
-    4. `uv sync --frozen --no-install-project --extra <backend> --project <resources>/engine --python-preference only-managed --native-tls`
-    5. `<venv python> -m jumuah_engine download --lock ffmpeg.lock.json …`, then `install` (Task 7)
+    4. `uv export --frozen --no-emit-project --extra <backend> --project <resources>/engine -o <engine-dir>/requirements.txt`, then `uv pip install --target <engineRoot>/engine-<version>/deps --python <python> --require-hashes -r <engine-dir>/requirements.txt --native-tls` (**no venv**; see Global Constraints)
+    5. `<python> -m jumuah_engine download --lock ffmpeg.lock.json …`, then `install` (Task 7)
     6. *(macOS)* `resignTree` (Task 11b)
-    7. `<venv python> -m jumuah_engine --selftest`
+    7. `<python> -m jumuah_engine --selftest`
     8. flip `current.json`
-  - **uv environment:** `UV_PYTHON_INSTALL_DIR=pythonDir`, `UV_CACHE_DIR=uvCache`, `UV_PROJECT_ENVIRONMENT=<engineRoot>/engine-<version>/.venv`, and `PYTHONPATH=<resources>/engine/src` when running the engine.
+  - **uv environment:** `UV_PYTHON_INSTALL_DIR=pythonDir`, `UV_CACHE_DIR=uvCache`.
+  - **When running the engine:** `PYTHONPATH=<resources>/engine/src<pathsep><engineRoot>/engine-<version>/deps`. `current.json.python` is the managed `python.exe`.
   - `<resources>` = `process.resourcesPath`, or `app/../` in dev mode.
   - **No Python mirror in Stage 0** (uv default sources). The own-release mirror is deferred to Stage 1 (spec §9.2) and recorded as a follow-up.
   - Spawns get low priority: `taskpolicy -b` on macOS, `BELOW_NORMAL` on Windows, `nice 10` on Linux.
