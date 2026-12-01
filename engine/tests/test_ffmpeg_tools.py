@@ -1,7 +1,9 @@
 import json
 import os
+import io
 import subprocess
 import sys
+import tarfile
 import zipfile
 from pathlib import Path
 
@@ -52,6 +54,69 @@ def test_install_missing_binary_fails_unless_partial(tmp_path):
     ffm2, ffp2 = ft.install(z2, "zip", tmp_path / "d2", require_both=False)
     assert ffm2 == ffm and ffp2.is_file()  # merged with the earlier install
     assert ft.load_paths(tmp_path / "d2") == (ffm, ffp2)
+
+
+def test_partial_install_is_not_configured(tmp_path):
+    data = tmp_path / "data"
+    z = tmp_path / "a.zip"
+    make_zip(z, {"ffmpeg": b"x"})
+    ft.install(z, "zip", data / "ffmpeg", require_both=False)
+    with pytest.raises(FileNotFoundError, match="ffprobe not installed"):
+        ft.load_paths(data / "ffmpeg")
+    src = tmp_path / "s.mkv"
+    src.write_bytes(b"abc")
+    with pytest.raises(NotImplementedError, match="ffprobe not configured"):
+        projects_registry(data, tmp_path / "lib")["projects.import"](str(src), "2026-11-27")
+    with pytest.raises(NotImplementedError, match="ffmpeg not configured"):
+        ffmpeg_registry(data)["ffmpeg.capabilities"]()
+
+
+def test_reinstall_uses_fresh_dir(tmp_path):
+    dest = tmp_path / "dest"
+    a, b = tmp_path / "build-a.zip", tmp_path / "build-b.zip"
+    make_zip(a, {f"old/bin/ffmpeg{EXE}": b"A", f"old/bin/ffprobe{EXE}": b"A"})
+    make_zip(b, {f"new/ffmpeg{EXE}": b"B", f"new/ffprobe{EXE}": b"B"})
+    ft.install(a, "zip", dest)
+    ffm, ffp = ft.install(b, "zip", dest)
+    assert ffm.read_bytes() == b"B" and "build-b" in ffm.parts
+    assert ft.load_paths(dest) == (ffm, ffp)
+    # same archive again wipes its own dir first; leftovers cannot satisfy require_both
+    c = tmp_path / "build-b.zip"
+    make_zip(c, {f"new/ffmpeg{EXE}": b"C"})
+    with pytest.raises(FileNotFoundError):
+        ft.install(c, "zip", dest)
+
+
+def _tar(path, members):
+    with tarfile.open(path, "w:xz") as t:
+        for name, kind, data in members:
+            ti = tarfile.TarInfo(name)
+            if kind == "file":
+                ti.size = len(data)
+                t.addfile(ti, io.BytesIO(data))
+            else:
+                ti.type = tarfile.SYMTYPE
+                ti.linkname = data
+                t.addfile(ti)
+
+
+def test_tar_install_ok_and_unsafe_rejected(tmp_path):
+    good = tmp_path / "g.tar.xz"
+    _tar(good, [("x/bin/ffmpeg", "file", b"x"), ("x/bin/ffprobe", "file", b"y")])
+    ffm, ffp = ft.install(good, "tar.xz", tmp_path / "d")
+    assert ffm.read_bytes() == b"x" and ffp.is_file()
+    for i, members in enumerate((
+        [("../evil.txt", "file", b"x")],
+        [("link", "sym", "../../outside"), ("link/evil.txt", "file", b"x")],
+        [("abs", "sym", str(tmp_path / "outside"))],
+    )):
+        bad = tmp_path / f"bad{i}.tar.xz"
+        _tar(bad, members)
+        with pytest.raises((tarfile.TarError, ValueError)):
+            ft.install(bad, "tar.xz", tmp_path / f"d{i}")
+        assert not (tmp_path / "evil.txt").exists()
+        assert not (tmp_path / "outside").exists()
+        assert not (tmp_path / f"d{i}" / f"bad{i}").exists()
 
 
 def test_load_paths_missing(tmp_path):

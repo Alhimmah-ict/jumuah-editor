@@ -80,9 +80,11 @@ def make_probe(data_dir: str | Path | None = None) -> Callable[[Path], float]:
     on every call, so an install after startup is picked up), else not configured."""
     def probe(path: Path) -> float:
         ffdir = _data_base(data_dir) / "ffmpeg"
-        if not (ffdir / "paths.json").is_file():
+        try:
+            ffprobe = ffmpeg_tools.load_paths(ffdir)[1]
+        except FileNotFoundError:  # absent or partial install
             return _no_ffprobe(path)
-        return ffmpeg_tools.ffprobe_duration(ffmpeg_tools.load_paths(ffdir)[1], path)
+        return ffmpeg_tools.ffprobe_duration(ffprobe, path)
     return probe
 
 
@@ -97,8 +99,13 @@ def ffmpeg_registry(data_dir: str | Path | None = None) -> dict[str, Callable[..
 
     def capabilities() -> dict[str, Any]:
         with lock:
+            # Cached for the engine's lifetime on purpose: probing runs several real
+            # encodes. A reinstall/upgrade takes effect after an engine restart.
             if "caps" not in state:
-                ffm, _ = ffmpeg_tools.load_paths(_data_base(data_dir) / "ffmpeg")
+                try:
+                    ffm, _ = ffmpeg_tools.load_paths(_data_base(data_dir) / "ffmpeg")
+                except FileNotFoundError:
+                    raise NotImplementedError("ffmpeg not configured") from None
                 state["caps"] = {
                     "encoders": ffmpeg_tools.detect_encoders(ffm),
                     "filters": ffmpeg_tools.has_filters(ffm, CAPABILITY_FILTERS),

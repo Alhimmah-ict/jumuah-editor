@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -65,13 +66,22 @@ def install(archive: Path, kind: str, dest: Path, require_both: bool = True):
     merged with what is already recorded in paths.json (missing -> None)."""
     archive, dest = Path(archive), Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
-    if kind == "zip":
-        _extract_zip(archive, dest)
-    elif kind == "tar.xz":
-        _extract_tar(archive, dest)
+    tree = dest
+    if kind in ("zip", "tar.xz"):
+        # Fresh per-archive directory: stale binaries from an older build can never
+        # be found, and a failed/unsafe extraction leaves nothing behind.
+        stem = archive.name.removesuffix(".xz").removesuffix(".tar").removesuffix(".zip")
+        tree = dest / stem
+        shutil.rmtree(tree, ignore_errors=True)
+        tree.mkdir()
+        try:
+            (_extract_zip if kind == "zip" else _extract_tar)(archive, tree)
+        except BaseException:
+            shutil.rmtree(tree, ignore_errors=True)
+            raise
     elif kind != "none":
         raise ValueError(f"unknown archive kind: {kind}")
-    ffm, ffp = _find(dest, "ffmpeg"), _find(dest, "ffprobe")
+    ffm, ffp = _find(tree, "ffmpeg"), _find(tree, "ffprobe")
     if require_both and not (ffm and ffp):
         raise FileNotFoundError("ffmpeg/ffprobe not found in archive")
     if not _WIN:
@@ -96,6 +106,9 @@ def load_paths(ffmpeg_dir) -> tuple[Path, Path]:
     if not f.is_file():
         raise FileNotFoundError(f"ffmpeg not installed ({f})")
     d = json.loads(f.read_text(encoding="utf-8"))
+    for key in ("ffmpeg", "ffprobe"):
+        if not d.get(key):
+            raise FileNotFoundError(f"{key} not installed ({f})")
     return Path(d["ffmpeg"]), Path(d["ffprobe"])
 
 
@@ -123,7 +136,12 @@ def detect_encoders(ffmpeg: Path) -> dict[str, bool]:
 
 
 def has_filters(ffmpeg: Path, names) -> dict[str, bool]:
-    r = _run([ffmpeg, "-nostdin", "-hide_banner", "-filters"], ENCODE_TIMEOUT)
+    try:
+        r = _run([ffmpeg, "-nostdin", "-hide_banner", "-filters"], ENCODE_TIMEOUT)
+    except (subprocess.TimeoutExpired, OSError):
+        return dict.fromkeys(names, False)
+    if r.returncode != 0:
+        return dict.fromkeys(names, False)
     present = set()
     for line in r.stdout.decode("utf-8", "replace").splitlines():
         parts = line.split()
