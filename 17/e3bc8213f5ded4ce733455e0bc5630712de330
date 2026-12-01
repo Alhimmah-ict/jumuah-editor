@@ -1,0 +1,23 @@
+engine/tests/test_projects.py
+  s_1dd5fd9a3d50c1::t_3970ecf9997fc7 142-193
+engine/src/jumuah_engine/methods.py
+  s_1dd5fd9a3d50c1::t_3970ecf9997fc7 7,14,39,42-48,83,86-91,102-103
+engine/src/jumuah_engine/projects.py
+  s_1dd5fd9a3d50c1::t_3970ecf9997fc7 12-13,118-122,125,130-132,137-159,162-173
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "17e3bc8213f5ded4ce733455e0bc5630712de330",
+  "prompts": {},
+  "sessions": {
+    "s_1dd5fd9a3d50c1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "958a9899-5cf1-47f1-8772-b3c6e08b3e38",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Dawah <ict@alhimmah.nl>"
+    }
+  }
+}
