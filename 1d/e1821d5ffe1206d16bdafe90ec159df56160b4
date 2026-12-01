@@ -1,0 +1,30 @@
+app/tests/e2e/launch.spec.ts
+  s_1dd5fd9a3d50c1::t_484d6b2401aa2a 8-11,68-91
+  s_1dd5fd9a3d50c1::t_b7ebbd935cd9ff 92
+app/tests/unit/ipc.test.ts
+  s_1dd5fd9a3d50c1::t_484d6b2401aa2a 40,54-55
+  s_1dd5fd9a3d50c1::t_147c31011a64d2 3-5,32-39,41-53
+app/src/main/ipc/handlers.ts
+  s_1dd5fd9a3d50c1::t_484d6b2401aa2a 1,34-38
+app/src/main/main.ts
+  s_1dd5fd9a3d50c1::t_38a2429c436688 36-39
+  s_1dd5fd9a3d50c1::t_bd4436fee08e46 91-96
+  s_1dd5fd9a3d50c1::t_1f1058296c204d 1,10-12,34-35,40-41,44-53,55,60-62,65-70,86-88,90,97,102-103
+  s_1dd5fd9a3d50c1::t_e4843108aed73d 8,25-28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1de1821d5ffe1206d16bdafe90ec159df56160b4",
+  "prompts": {},
+  "sessions": {
+    "s_1dd5fd9a3d50c1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "958a9899-5cf1-47f1-8772-b3c6e08b3e38",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Dawah <ict@alhimmah.nl>"
+    }
+  }
+}
