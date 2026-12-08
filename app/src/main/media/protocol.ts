@@ -1,7 +1,6 @@
 // jmedia://<projectId>/<artifactId>: serves library media by opaque IDs with Range support.
 // This module must stay importable without Electron (unit tests); Electron is loaded lazily.
-import { createReadStream } from "node:fs";
-import { realpath, stat } from "node:fs/promises";
+import { open, realpath, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 
@@ -48,8 +47,8 @@ type Range = { start: number; end: number } | "full" | "unsatisfiable";
 /** Multi-range requests are answered with the full content (200); the player copes with that. */
 function parseRange(value: string | null, size: number): Range {
   if (value === null) return "full";
-  const m = /^bytes=(\d*)-(\d*)$/.exec(value.trim());
-  if (!m) return /^bytes=[\d\s,-]*,[\d\s,-]*$/.test(value.trim()) ? "full" : "unsatisfiable";
+  const m = /^bytes=(\d*)-(\d*)$/i.exec(value.trim());
+  if (!m) return /^bytes=[\d\s,-]*,[\d\s,-]*$/i.test(value.trim()) ? "full" : "unsatisfiable";
   const [, a, b] = m;
   if (a === "" && b === "") return "unsatisfiable";
   let start: number;
@@ -68,14 +67,17 @@ function parseRange(value: string | null, size: number): Range {
 }
 
 async function insideRoots(file: string, roots: string[]): Promise<boolean> {
+  const ci = process.platform === "win32";
+  const norm = (x: string) => (ci ? x.toLowerCase() : x);
   for (const r of roots) {
+    if (!path.isAbsolute(r)) continue;
     let root: string;
     try {
       root = await realpath(r);
     } catch {
       continue;
     }
-    if (file.startsWith(root.endsWith(path.sep) ? root : root + path.sep)) return true;
+    if (norm(file).startsWith(norm(root.endsWith(path.sep) ? root : root + path.sep))) return true;
   }
   return false;
 }
@@ -101,12 +103,23 @@ export async function handleMediaRequest(req: MediaRequest, resolve: ResolveFn, 
     return text(404, "Not found");
   }
   if (!(await insideRoots(file, roots()))) return text(403, "Forbidden");
+  // Open first, then fstat the descriptor: what we measure and stream is what we opened.
+  let handle: FileHandle;
+  try {
+    handle = await open(file, "r");
+  } catch {
+    return text(404, "Not found");
+  }
   let size: number;
   try {
-    const st = await stat(file);
-    if (!st.isFile()) return text(403, "Forbidden");
+    const st = await handle.stat();
+    if (!st.isFile()) {
+      await handle.close();
+      return text(403, "Forbidden");
+    }
     size = st.size;
   } catch {
+    await handle.close().catch(() => undefined);
     return text(404, "Not found");
   }
 
@@ -115,15 +128,22 @@ export async function handleMediaRequest(req: MediaRequest, resolve: ResolveFn, 
     "Accept-Ranges": "bytes",
   };
   const range = parseRange(header(req, "range"), size);
-  if (range === "unsatisfiable") return text(416, "", { ...base, "Content-Range": `bytes */${size}` });
+  if (range === "unsatisfiable") {
+    await handle.close().catch(() => undefined);
+    return text(416, "", { ...base, "Content-Range": `bytes */${size}` });
+  }
 
   const [start, end] = range === "full" ? [0, size - 1] : [range.start, range.end];
   const length = size === 0 ? 0 : end - start + 1;
   const headers: Record<string, string> = { ...base, "Content-Length": String(length) };
   if (range !== "full") headers["Content-Range"] = `bytes ${start}-${end}/${size}`;
   const status = range === "full" ? 200 : 206;
-  if (method === "HEAD" || length === 0) return new Response(null, { status, headers });
-  const body = Readable.toWeb(createReadStream(file, { start, end })) as unknown as ReadableStream;
+  if (method === "HEAD" || length === 0) {
+    await handle.close().catch(() => undefined);
+    return new Response(null, { status, headers });
+  }
+  // autoClose: the handle is closed on end, error or cancel (toWeb cancel destroys the stream).
+  const body = Readable.toWeb(handle.createReadStream({ start, end })) as unknown as ReadableStream;
   return new Response(body, { status, headers });
 }
 

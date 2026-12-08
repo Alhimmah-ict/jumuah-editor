@@ -90,3 +90,15 @@ test("app:// handler rejects traversal and foreign paths", async () => {
     expect(out.body, u).not.toContain('"jumuah-editor-app"');
   }
 });
+
+test("jmedia scheme is registered and CSP allows media-src jmedia:", async () => {
+  const csp = await page.evaluate(async () => (await fetch(location.href)).headers.get("content-security-policy"));
+  expect(csp).toContain("media-src jmedia:");
+  const meta = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute("content");
+  expect(meta).toContain("media-src jmedia:");
+  // Fetched from main (the renderer's connect-src is 'self' only): a registered handler answers 404 for unknown IDs.
+  // Not all digits: Chromium canonicalises an all-numeric host of a standard scheme into an IPv4 address.
+  const zeros = "0".repeat(31) + "a";
+  const status = await app.evaluate(async ({ net }, u) => (await net.fetch(u)).status, `jmedia://${zeros}/${zeros}`);
+  expect(status).toBe(404);
+});

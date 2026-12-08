@@ -54,6 +54,9 @@ describe("handleMediaRequest", () => {
     const suffix = await handleMediaRequest(req({ range: "bytes=-4" }), ok(file), roots);
     expect(suffix.status).toBe(206);
     expect(await text(suffix)).toBe("wxyz");
+    const one = await handleMediaRequest(req({ range: "BYTES=0-0" }), ok(file), roots);
+    expect(one.status).toBe(206);
+    expect(await text(one)).toBe("0");
     const clamp = await handleMediaRequest(req({ range: "bytes=34-999" }), ok(file), roots);
     expect(await text(clamp)).toBe("yz");
   });
@@ -122,6 +125,8 @@ describe("handleMediaRequest", () => {
       `jmedia://${P}/%2E%2E/${A}`,
       `jmedia://${P}/${A}/extra`,
       `jmedia://${P}/${A}%5cx`,
+      `jmedia://${P}/${A}` + String.fromCharCode(92) + "x",
+      `jmedia://${P}/` + String.fromCharCode(92) + A,
       `jmedia://${P}\${A}`,
       `jmedia://${P}/${A}%00`,
       `jmedia://${P}/`,
@@ -159,5 +164,16 @@ describe("settings", () => {
     expect(getSettings(dir)).toEqual(d);
     writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ obsFolders: 5 }));
     expect(getSettings(dir)).toEqual(d);
+  });
+});
+
+describe("roots", () => {
+  it("relative roots are ignored", async () => {
+    const rel = path.relative(process.cwd(), root);
+    expect((await handleMediaRequest(req(), ok(file), () => [rel])).status).toBe(403);
+  });
+  it.skipIf(process.platform !== "win32")("case-variant drive letter matches (win32)", async () => {
+    const swapped = root[0] === root[0].toLowerCase() ? root[0].toUpperCase() + root.slice(1) : root[0].toLowerCase() + root.slice(1);
+    expect((await handleMediaRequest(req(), ok(file), () => [swapped])).status).toBe(200);
   });
 });

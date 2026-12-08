@@ -3,6 +3,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { installIpc, registerChannel } from "./ipc/handlers";
+import { MEDIA_SCHEME, MEDIA_SCHEME_PRIVILEGES } from "./media/protocol";
+import { registerMedia, registerMediaIpc } from "./media/register";
 import { registerSetup } from "./setup/register";
 
 const APP_SCHEME = "app";
@@ -13,14 +15,16 @@ const DEV_URL = !app.isPackaged ? process.env.JUMUAH_DEV_URL : undefined;
 let mainWindow: BrowserWindow | null = null;
 
 const CSP =
-  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src jmedia:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 protocol.registerSchemesAsPrivileged([
   { scheme: APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
+  { scheme: MEDIA_SCHEME, privileges: { ...MEDIA_SCHEME_PRIVILEGES } },
 ]);
 
 registerChannel("app.version", z.undefined(), () => app.getVersion());
 registerSetup({ getWindow: () => mainWindow });
+registerMediaIpc();
 
 function isOwnOrigin(url: string): boolean {
   try {
@@ -101,6 +105,10 @@ function createWindow(): void {
 
 void app.whenReady().then(() => {
   serveRenderer();
+  // TODO(Stage 1 supervisor wiring): replace with supervisor.client.call; until then jmedia:// answers 404.
+  void registerMedia(async () => {
+    throw new Error("engine not running");
+  });
   applySessionHardening();
   installIpc(ipcMain, isTrustedSender);
   createWindow();
