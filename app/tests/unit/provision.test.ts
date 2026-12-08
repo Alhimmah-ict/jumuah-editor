@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -35,6 +35,7 @@ interface Harness {
   ffmpegDir: string;
   resources: string;
   python: string;
+  hooks: { failRename?: (to: string) => boolean; failReaddir?: () => boolean };
 }
 
 function harness(opts: {
@@ -50,10 +51,15 @@ function harness(opts: {
   const python = join(paths.pythonDir, "cpython 3.12", "python.exe");
   const calls: RunSpec[] = [];
   const renames: Array<[string, string]> = [];
+  const hooks: Harness["hooks"] = {};
   const runner = async (spec: RunSpec): Promise<RunResult> => {
     calls.push(spec);
     if (opts.fail?.(spec)) return { code: 1, stdout: "", stderr: "boom" };
+    if (spec.args[0] === "export") await writeFile(spec.args[spec.args.length - 1]!, "# reqs");
+    if (spec.args[0] === "pip") await mkdir(spec.args[spec.args.indexOf("--target") + 1]!, { recursive: true });
     if (spec.cmd === uv && spec.args[0] === "python" && spec.args[1] === "find") {
+      await mkdir(join(python, ".."), { recursive: true });
+      await writeFile(python, "");
       return { code: 0, stdout: `${python}\n`, stderr: "" };
     }
     if (spec.args.some((a) => a.endsWith("hwprobe.py"))) {
@@ -71,10 +77,15 @@ function harness(opts: {
       readFile,
       writeFile,
       mkdir,
-      readdir,
       rm,
       stat,
+      open,
+      readdir: (async (...a: Parameters<typeof readdir>) => {
+        if (hooks.failReaddir?.()) throw new Error("injected readdir crash");
+        return readdir(...a);
+      }) as typeof readdir,
       rename: async (a, b) => {
+        if (hooks.failRename?.(String(b))) throw new Error("injected rename crash");
         renames.push([String(a), String(b)]);
         await rename(a, b);
       },
@@ -85,7 +96,7 @@ function harness(opts: {
     progress: () => {},
     isPolicyBlock: opts.isPolicyBlock,
   };
-  return { deps, calls, renames, engineRoot: paths.engineRoot, ffmpegDir: paths.ffmpegDir, resources, python };
+  return { deps, calls, renames, engineRoot: paths.engineRoot, ffmpegDir: paths.ffmpegDir, resources, python, hooks };
 }
 
 const STEP5 = (c: RunSpec): boolean => c.args.includes("jumuah_engine");
@@ -126,7 +137,7 @@ describe("provision", () => {
     expect(probe.args).toEqual([join(h.resources, "engine", "src", "jumuah_engine", "hwprobe.py")]);
 
     expect(exp.args).toEqual([
-      "export", "--frozen", "--no-emit-project", "--extra", "cpu",
+      "export", "--frozen", "--no-dev", "--no-emit-project", "--no-emit-workspace", "--extra", "cpu",
       "--project", join(h.resources, "engine"), "-o", join(engineDir, "requirements.txt"),
     ]);
     expect(pip.args).toEqual([
@@ -169,6 +180,8 @@ describe("provision", () => {
     const h2 = harness({ fail: (s) => s.args.includes("--selftest") });
     await expect(provision("1.1.0", h2.deps)).rejects.toThrow(/selftest/);
     expect(await readFile(file, "utf8")).toBe(before);
+    expect((await stat(join(h.engineRoot, "engine-1.0.0", "selftest.ok"))).isFile()).toBe(true);
+    expect((await stat(join(h.engineRoot, "engine-1.0.0", "deps"))).isDirectory()).toBe(true);
   });
 
   it("current.json written via temp+rename", async () => {
@@ -205,6 +218,32 @@ describe("provision", () => {
     expect((await stat(join(h.engineRoot, "current.json"))).isFile()).toBe(true);
   });
 
+  it("retry does not re-fetch a finished download", async () => {
+    let fetches = 0;
+    const part = join(tmp, "Local App", "Jumuah Editor", "ffmpeg", "ffmpeg.zip");
+    const wrap = (h: Harness) => {
+      const base = h.deps.runner;
+      h.deps.runner = async (s) => {
+        if (s.args.includes("download")) {
+          if (!(await stat(part).then(() => true, () => false))) {
+            fetches++;
+            await writeFile(part, "done");
+          }
+        }
+        return base(s);
+      };
+    };
+    const h = harness({ fail: (s) => s.args.includes("--selftest") });
+    wrap(h);
+    await expect(provision("1.0.0", h.deps)).rejects.toThrow();
+    expect(fetches).toBe(1);
+    const h2 = harness();
+    wrap(h2);
+    await provision("1.0.0", h2.deps);
+    expect(fetches).toBe(1);
+    expect(await readFile(part, "utf8")).toBe("done");
+  });
+
   it("retry reuses finished downloads", async () => {
     const h = harness({ fail: (s) => s.args.includes("--selftest") });
     await mkdir(h.ffmpegDir, { recursive: true });
@@ -222,7 +261,7 @@ describe("provision", () => {
     const h = harness();
     await provision("1.0.0", h.deps);
     await provision("1.1.0", h.deps);
-    await rollback(h.engineRoot, h.deps.fs);
+    await rollback(h.engineRoot, h.deps.fs, platform);
     const cur = JSON.parse(await readFile(join(h.engineRoot, "current.json"), "utf8"));
     expect(cur.version).toBe("1.0.0");
     expect(cur.previous.version).toBe("1.1.0");
@@ -232,7 +271,7 @@ describe("provision", () => {
   it("rollback without previous throws", async () => {
     const h = harness();
     await provision("1.0.0", h.deps);
-    await expect(rollback(h.engineRoot, h.deps.fs)).rejects.toThrow(/previous/);
+    await expect(rollback(h.engineRoot, h.deps.fs, platform)).rejects.toThrow(/previous/);
   });
 
   it("stream starting mid-provision defers at next step, then resumes", async () => {
@@ -297,6 +336,117 @@ describe("provision", () => {
     const h = harness();
     await provision("1.0.0", h.deps);
     expect(h.calls.filter(STEP5).map((c) => c.args[2])).toEqual(["download", "install-ffmpeg", "--selftest"]);
+  });
+});
+
+describe("crash windows and resume validation", () => {
+  const readCur = async (h: Harness) => JSON.parse(await readFile(join(h.engineRoot, "current.json"), "utf8"));
+  const dirs = async (h: Harness) => (await readdir(h.engineRoot)).filter((d) => d.startsWith("engine-")).sort();
+
+  it("crash between pointer rename and prune: valid pointer, pruned on next run", async () => {
+    const h = harness();
+    await provision("1.0.0", h.deps);
+    await provision("1.1.0", h.deps);
+    h.hooks.failReaddir = () => true;
+    await expect(provision("1.2.0", h.deps)).rejects.toThrow(/readdir/);
+    expect((await readCur(h)).version).toBe("1.2.0");
+    expect(await dirs(h)).toEqual(["engine-1.0.0", "engine-1.1.0", "engine-1.2.0"]);
+    h.hooks.failReaddir = undefined;
+    const before = h.calls.length;
+    expect((await provision("1.2.0", h.deps)).state).toBe("ready");
+    expect(h.calls.length).toBe(before);
+    expect(await dirs(h)).toEqual(["engine-1.1.0", "engine-1.2.0"]);
+    expect((await readCur(h)).previous.version).toBe("1.1.0");
+  });
+
+  it("crash between selftest.ok and flip: re-run only flips", async () => {
+    const h = harness();
+    h.hooks.failRename = (to) => to.endsWith("current.json");
+    await expect(provision("1.0.0", h.deps)).rejects.toThrow(/rename/);
+    await expect(stat(join(h.engineRoot, "current.json"))).rejects.toThrow();
+    h.hooks.failRename = undefined;
+    const before = h.calls.length;
+    const r = await provision("1.0.0", h.deps);
+    expect(r).toMatchObject({ state: "ready", backend: "cpu" });
+    expect(h.calls.length).toBe(before);
+    expect((await readCur(h)).version).toBe("1.0.0");
+  });
+
+  it("corrupt state file restarts from scratch", async () => {
+    const h = harness();
+    await mkdir(h.engineRoot, { recursive: true });
+    await writeFile(join(h.engineRoot, "provision-1.0.0.json"), "{not json");
+    await provision("1.0.0", h.deps);
+    expect(h.calls.some((c) => c.args[0] === "python" && c.args[1] === "install")).toBe(true);
+    expect(h.calls.some((c) => c.args[0] === "pip")).toBe(true);
+  });
+
+  it("state file with unknown step names is dropped", async () => {
+    const h = harness();
+    await mkdir(h.engineRoot, { recursive: true });
+    await writeFile(join(h.engineRoot, "provision-1.0.0.json"), JSON.stringify({ done: ["bogus"] }));
+    await provision("1.0.0", h.deps);
+    expect(h.calls.some((c) => c.args[0] === "python" && c.args[1] === "install")).toBe(true);
+  });
+
+  it("stale state (deps marked done, deps/ missing) reinstalls deps and later steps", async () => {
+    const h = harness();
+    await mkdir(join(h.python, ".."), { recursive: true });
+    await writeFile(h.python, "");
+    await mkdir(h.engineRoot, { recursive: true });
+    await writeFile(
+      join(h.engineRoot, "provision-1.0.0.json"),
+      JSON.stringify({ done: ["preflight", "python", "hwprobe", "deps", "ffmpeg"], python: h.python, backend: "cpu" }),
+    );
+    await provision("1.0.0", h.deps);
+    expect(h.calls.some((c) => c.args[0] === "python" && c.args[1] === "install")).toBe(false);
+    expect(h.calls.some((c) => c.args[0] === "export")).toBe(true);
+    expect(h.calls.some((c) => c.args[0] === "pip")).toBe(true);
+    expect(h.calls.some((c) => c.args.includes("--selftest"))).toBe(true);
+  });
+
+  it("pip install starts from an empty deps dir", async () => {
+    const h = harness();
+    const stale = join(h.engineRoot, "engine-1.0.0", "deps", "half.txt");
+    const base = h.deps.runner;
+    h.deps.runner = async (s) => {
+      if (s.args[0] === "export") {
+        await mkdir(join(h.engineRoot, "engine-1.0.0", "deps"), { recursive: true });
+        await writeFile(stale, "x");
+      }
+      if (s.args[0] === "pip") await expect(stat(stale)).rejects.toThrow();
+      return base(s);
+    };
+    await provision("1.0.0", h.deps);
+  });
+
+  it("rollback then new provision keeps the rollback target and prunes the right dir", async () => {
+    const h = harness();
+    await provision("1.0.0", h.deps);
+    await provision("1.1.0", h.deps);
+    await rollback(h.engineRoot, h.deps.fs, platform);
+    await provision("1.2.0", h.deps);
+    const cur = await readCur(h);
+    expect(cur.version).toBe("1.2.0");
+    expect(cur.previous.version).toBe("1.0.0");
+    expect(await dirs(h)).toEqual(["engine-1.0.0", "engine-1.2.0"]);
+  });
+
+  it("never re-provisions over the rollback target", async () => {
+    const h = harness();
+    await provision("1.0.0", h.deps);
+    await provision("1.1.0", h.deps);
+    await expect(provision("1.0.0", h.deps)).rejects.toThrow(/rollback target/);
+    expect((await stat(join(h.engineRoot, "engine-1.0.0", "deps"))).isDirectory()).toBe(true);
+  });
+
+  it("spawn env hygiene", async () => {
+    const h = harness();
+    await provision("1.0.0", h.deps);
+    for (const c of h.calls) {
+      expect(c.env.PYTHONNOUSERSITE).toBe("1");
+      expect(c.env.UV_NO_CONFIG).toBe("1");
+    }
   });
 });
 

@@ -38,6 +38,7 @@ export interface ProvisionFs {
   rm: typeof fsp.rm;
   stat: typeof fsp.stat;
   rename: typeof fsp.rename;
+  open: typeof fsp.open;
 }
 
 export interface EngineRef {
@@ -83,6 +84,7 @@ const REALFS: ProvisionFs = {
   rm: fsp.rm,
   stat: fsp.stat,
   rename: fsp.rename,
+  open: fsp.open,
 };
 export const realFs = REALFS;
 
@@ -105,6 +107,13 @@ export interface SpawnRunnerOpts {
   setPriority?: (pid: number, priority: number) => void;
 }
 
+function cleanEnv(extra: Record<string, string>): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, ...extra };
+  delete env.PYTHONHOME;
+  delete env.VIRTUAL_ENV;
+  return env;
+}
+
 export function createSpawnRunner(opts: SpawnRunnerOpts): Runner {
   const spawn = opts.spawn ?? nodeSpawn;
   const setPriority = opts.setPriority ?? osSetPriority;
@@ -114,7 +123,7 @@ export function createSpawnRunner(opts: SpawnRunnerOpts): Runner {
         ? lowPriorityCommand(opts.platform, spec.cmd, spec.args)
         : { cmd: spec.cmd, args: spec.args };
       const child: ChildProcess = spawn(wrapped.cmd, wrapped.args, {
-        env: { ...process.env, ...spec.env },
+        env: cleanEnv(spec.env),
         shell: false,
         windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"],
@@ -158,10 +167,29 @@ async function readJson<T>(fs: ProvisionFs, file: string): Promise<T | null> {
   }
 }
 
+async function renameRetry(fs: ProvisionFs, from: string, to: string): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await fs.rename(from, to);
+      return;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if ((code !== "EPERM" && code !== "EBUSY") || attempt >= 5) throw e;
+      await new Promise((r) => setTimeout(r, 40 * attempt));
+    }
+  }
+}
+
 async function writeAtomic(fs: ProvisionFs, file: string, data: unknown): Promise<void> {
   const tmp = `${file}.tmp`;
-  await fs.writeFile(tmp, JSON.stringify(data, null, 2), "utf8");
-  await fs.rename(tmp, file);
+  const h = await fs.open(tmp, "w");
+  try {
+    await h.writeFile(JSON.stringify(data, null, 2), "utf8");
+    await h.sync();
+  } finally {
+    await h.close();
+  }
+  await renameRetry(fs, tmp, file);
 }
 
 const exists = (fs: ProvisionFs, p: string): Promise<boolean> =>
@@ -184,22 +212,67 @@ export async function provision(version: string, deps: ProvisionDeps): Promise<P
   const lock = p.join(deps.resourcesPath, "locks", "ffmpeg.lock.json");
   const currentFile = p.join(engineRoot, "current.json");
 
-  const baseEnv = { PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8", PYTHONUNBUFFERED: "1" };
+  const baseEnv = {
+    PYTHONUTF8: "1",
+    PYTHONIOENCODING: "utf-8",
+    PYTHONUNBUFFERED: "1",
+    PYTHONNOUSERSITE: "1",
+    UV_NO_CONFIG: "1",
+  };
   const uvEnv = { ...baseEnv, UV_PYTHON_INSTALL_DIR: paths.pythonDir, UV_CACHE_DIR: paths.uvCache };
   const pyEnv = { ...baseEnv, PYTHONPATH: [engineSrc, depsDir].join(platform === "win32" ? ";" : ":") };
 
   await fs.mkdir(engineRoot, { recursive: true });
 
-  let state: State | null = await readJson<State>(fs, stateFile);
-  if (!state) {
-    const ok = await readJson<{ backend: string; python: string }>(fs, okFile);
-    if (ok) {
-      state = { done: STEPS.filter((s) => s !== "flip"), python: ok.python, backend: ok.backend };
+  const currentNow = await readJson<CurrentJson>(fs, currentFile);
+  if (currentNow?.version === version) {
+    // Already live (e.g. a previous run crashed between the pointer rename and prune): just finish pruning.
+    await fs.rm(stateFile, { force: true });
+    await prune(fs, engineRoot, currentNow, platform);
+    return { state: "ready", backend: currentNow.backend, enginePath: currentNow.path };
+  }
+  if (currentNow?.previous?.version === version) {
+    throw new Error(`provision: ${version} is the rollback target and cannot be re-provisioned`);
+  }
+
+  const verify: Record<StepName, (s: State) => Promise<boolean>> = {
+    preflight: async () => true,
+    python: async (s) => typeof s.python === "string" && (await exists(fs, s.python)),
+    hwprobe: async (s) => typeof s.backend === "string" && s.backend.length > 0,
+    deps: async () => (await exists(fs, depsDir)) && (await exists(fs, reqFile)),
+    ffmpeg: async () => exists(fs, paths.ffmpegDir),
+    resign: async () => true,
+    selftest: async () => exists(fs, okFile),
+    flip: async () => false,
+  };
+  const plan = STEPS.filter((s) => s !== "resign" || (platform === "darwin" && deps.resignTree));
+  /** Longest prefix of the plan whose recorded steps are all present and whose outputs still exist. */
+  const validPrefix = async (s: State): Promise<StepName[]> => {
+    const out: StepName[] = [];
+    for (const step of plan) {
+      if (!s.done.includes(step) || !(await verify[step](s))) break;
+      out.push(step);
+    }
+    return out;
+  };
+
+  let state: State | null = parseState(await readJson<unknown>(fs, stateFile));
+  if (state) {
+    state.done = await validPrefix(state);
+  } else {
+    await fs.rm(stateFile, { force: true }); // corrupt or missing
+    const ok = parseOk(await readJson<unknown>(fs, okFile));
+    const cand: State | null = ok
+      ? { done: plan.filter((x) => x !== "flip"), python: ok.python, backend: ok.backend }
+      : null;
+    if (cand && (await validPrefix(cand)).length === cand.done.length) {
+      state = cand;
     } else {
       await fs.rm(engineDir, { recursive: true, force: true }); // stale dir without a passing selftest
       state = { done: [] };
     }
   }
+  if (!state.done.includes("selftest")) await fs.rm(okFile, { force: true });
   const st: State = state;
   const save = () => writeAtomic(fs, stateFile, st);
 
@@ -241,9 +314,10 @@ export async function provision(version: string, deps: ProvisionDeps): Promise<P
     deps: async () => {
       await fs.mkdir(engineDir, { recursive: true });
       await uv("deps", [
-        "export", "--frozen", "--no-emit-project", "--extra", st.backend!,
+        "export", "--frozen", "--no-dev", "--no-emit-project", "--no-emit-workspace", "--extra", st.backend!,
         "--project", engineProject, "-o", reqFile,
       ]);
+      await fs.rm(depsDir, { recursive: true, force: true }); // never reuse a half-populated dir
       await uv("deps", [
         "pip", "install", "--target", depsDir, "--python", st.python!,
         "--require-hashes", "-r", reqFile, "--native-tls",
@@ -271,11 +345,10 @@ export async function provision(version: string, deps: ProvisionDeps): Promise<P
         previous: old ? (old.version === version ? old.previous : refOf(old)) : null,
       };
       await writeAtomic(fs, currentFile, next);
-      await prune(fs, engineRoot, next);
+      await prune(fs, engineRoot, next, platform);
     },
   };
 
-  const plan = STEPS.filter((s) => s !== "resign" || (platform === "darwin" && deps.resignTree));
   try {
     for (const step of plan) {
       if (st.done.includes(step)) continue;
@@ -305,23 +378,44 @@ function refOf(c: CurrentJson): EngineRef {
   return { version: c.version, path: c.path, backend: c.backend, python: c.python };
 }
 
-async function prune(fs: ProvisionFs, engineRoot: string, cur: CurrentJson): Promise<void> {
-  const keep = new Set([`engine-${cur.version}`]);
-  if (cur.previous) keep.add(`engine-${cur.previous.version}`);
+async function prune(fs: ProvisionFs, engineRoot: string, cur: CurrentJson, platform: Platform): Promise<void> {
+  const p = flavor(platform);
+  const keep = new Set([p.basename(cur.path), `engine-${cur.version}`]);
+  if (cur.previous) {
+    keep.add(p.basename(cur.previous.path));
+    keep.add(`engine-${cur.previous.version}`);
+  }
   for (const name of (await fs.readdir(engineRoot)) as string[]) {
     if (name.startsWith("engine-") && !keep.has(name)) {
-      await fs.rm(flavorJoin(engineRoot, name), { recursive: true, force: true });
+      await fs.rm(p.join(engineRoot, name), { recursive: true, force: true });
     }
   }
 }
 
-function flavorJoin(root: string, name: string): string {
-  return (root.includes("\\") ? win32 : posix).join(root, name);
+function parseState(v: unknown): State | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  if (!Array.isArray(o.done) || !o.done.every((d) => (STEPS as readonly unknown[]).includes(d))) return null;
+  if (o.python !== undefined && typeof o.python !== "string") return null;
+  if (o.backend !== undefined && typeof o.backend !== "string") return null;
+  return { done: o.done as StepName[], python: o.python as string | undefined, backend: o.backend as string | undefined };
+}
+
+function parseOk(v: unknown): { backend: string; python: string } | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  return typeof o.backend === "string" && o.backend && typeof o.python === "string" && o.python
+    ? { backend: o.backend, python: o.python }
+    : null;
 }
 
 /** Flip `current.json` to `previous` (current becomes the new previous, so rollback can be undone). */
-export async function rollback(engineRoot: string, fs: ProvisionFs = REALFS): Promise<CurrentJson> {
-  const file = flavorJoin(engineRoot, "current.json");
+export async function rollback(
+  engineRoot: string,
+  fs: ProvisionFs = REALFS,
+  platform: Platform = process.platform as Platform,
+): Promise<CurrentJson> {
+  const file = flavor(platform).join(engineRoot, "current.json");
   const cur = await readJson<CurrentJson>(fs, file);
   if (!cur?.previous) throw new Error("rollback: no previous engine to restore");
   if (!(await exists(fs, cur.previous.path))) throw new Error("rollback: previous engine directory is missing");
