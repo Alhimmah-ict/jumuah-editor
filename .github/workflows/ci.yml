@@ -127,7 +127,7 @@ jobs:
       - name: Check bundled resources
         working-directory: app
         run: |
-          R="$(find release -maxdepth 4 -type d ( -path "*unpacked/resources" -o -path "*.app/Contents/Resources" ) | head -1)"
+          R="$(find release -maxdepth 4 -type d \( -path "*unpacked/resources" -o -path "*.app/Contents/Resources" \) | head -1)"
           test -n "$R"
           echo "resources: $R"
           ls "$R" "$R/bin" "$R/engine" "$R/locks"
