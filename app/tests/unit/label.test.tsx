@@ -53,6 +53,13 @@ describe("Label view", () => {
     expect(screen.queryByRole("region", { name: "Proposal" })).toBeNull();
   });
 
+  it("dev label view does show a proposal (so the blind test can fail)", async () => {
+    labelGet = { friday: "2026-12-04", split: "dev", label: null, proposal: { p1_start: 12.3456 } };
+    render(<Label projectId={PID} />);
+    expect(await screen.findByRole("region", { name: "Proposal" })).toBeTruthy();
+    expect(screen.getByText(/12\.3456/)).toBeTruthy();
+  });
+
   it("plays the source via jmedia and marks the video's current time", async () => {
     render(<Label projectId={PID} />);
     await waitFor(() => expect(document.querySelector("video")?.getAttribute("src")).toBe(`jmedia://media/${PID}/${AID}`));

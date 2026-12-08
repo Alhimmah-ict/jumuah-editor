@@ -90,6 +90,15 @@ def test_store_atomic_roundtrip_and_export(tmp_path):
         store.get("../x")
 
 
+def test_store_list_skips_corrupt_files(tmp_path):
+    store = labels.LabelStore(tmp_path / "labels")
+    store.save(base())
+    (tmp_path / "labels" / "2026-11-27.json").write_text("{not json", encoding="utf-8")
+    (tmp_path / "labels" / "2026-11-20.json").write_text("[1]", encoding="utf-8")
+    assert [x["friday"] for x in store.list()] == ["2026-12-04"]
+    assert store.corrupt == ["2026-11-20.json", "2026-11-27.json"]
+
+
 # -- RPC ----------------------------------------------------------------
 def make_env(tmp_path, n=1):
     def probe(_p):
@@ -156,3 +165,75 @@ def test_rpc_export_to_dest(tmp_path, monkeypatch):
     out = tmp_path / "repo" / "eval" / "labels"
     assert reg["labels.export"](str(out)) == {"exported": 1}
     assert len(list(out.glob("*.json"))) == 1
+
+
+def test_two_projects_same_friday_keep_separate_labels(tmp_path, monkeypatch):
+    monkeypatch.setenv("JUMUAH_DATA_DIR", str(tmp_path))
+    reg = make_env(tmp_path)
+    a = tmp_path / "a.mkv"
+    b = tmp_path / "b.mkv"
+    a.write_bytes(b"a" * 100)
+    b.write_bytes(b"b" * 100)
+    pa = reg["projects.import"](str(a), "2026-12-04")["project"]
+    pb = reg["projects.import"](str(b), "2026-12-04")["project"]
+    assert pa["folder"] == "2026-12-04" and pb["folder"] == "2026-12-04-2"
+    reg["labels.save"](pa["project_id"], "standard", EV, "owner")
+    ev_b = dict(EV, dua_last_word=1800.0)
+    reg["labels.save"](pb["project_id"], "late_start", dict(ev_b, open_first_word=None), "owner")
+    ga = reg["labels.get"](pa["project_id"])["label"]
+    gb = reg["labels.get"](pb["project_id"])["label"]
+    assert ga["events"] == EV and ga["variant"] == "standard"
+    assert gb["events"]["dua_last_word"] == 1800.0 and gb["variant"] == "late_start"
+    assert ga["friday"] == gb["friday"] == "2026-12-04"
+    assert (tmp_path / "labels" / "2026-12-04.json").is_file()
+    assert (tmp_path / "labels" / "2026-12-04-2.json").is_file()
+    assert len(reg["labels.list"]()) == 2
+    out = tmp_path / "exp"
+    assert reg["labels.export"](str(out)) == {"exported": 2}
+    assert sorted(p.name for p in out.glob("*.json")) == ["2026-12-04-2.json", "2026-12-04.json"]
+
+
+def test_get_refuses_label_of_another_project(tmp_path, monkeypatch):
+    monkeypatch.setenv("JUMUAH_DATA_DIR", str(tmp_path))
+    reg = make_env(tmp_path)
+    (pid,) = import_n(reg, tmp_path, 1)
+    reg["labels.save"](pid, "standard", EV, "owner")
+    path = next((tmp_path / "labels").glob("*.json"))
+    data = json.loads(path.read_text("utf-8"))
+    data["project_id"] = "someoneelse"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError, match="different project"):
+        reg["labels.get"](pid)
+    with pytest.raises(ValueError, match="different project"):
+        reg["labels.save"](pid, "standard", EV, "owner")
+
+
+def test_dev_label_becomes_heldout_blind_on_read_and_export(tmp_path, monkeypatch):
+    monkeypatch.setenv("JUMUAH_DATA_DIR", str(tmp_path))
+    reg = make_env(tmp_path)
+    old = tmp_path / "old.mkv"
+    old.write_bytes(b"o" * 100)
+    pid = reg["projects.import"](str(old), "2025-01-03")["project"]["project_id"]
+    reg["labels.save"](pid, "standard", EV, "owner", "prefilled")
+    # Saved while heldout (blind forced), then the file is rewritten to the stale dev/prefilled
+    # shape an older build or a hand edit could leave behind.
+    assert reg["labels.get"](pid)["split"] == "heldout"
+    path = tmp_path / "labels" / "2025-01-03.json"
+    stale = json.loads(path.read_text("utf-8"))
+    stale.update(split="dev", mode="prefilled")
+    path.write_text(json.dumps(stale), encoding="utf-8")
+    got = reg["labels.get"](pid)
+    assert got["split"] == "heldout" and got["label"]["split"] == "heldout"
+    assert got["label"]["mode"] == "blind" and got["proposal"] is None
+    assert reg["labels.list"]()[0]["mode"] == "blind"
+    assert reg["labels.list"]()[0]["split"] == "heldout"
+    out = tmp_path / "exp"
+    reg["labels.export"](str(out))
+    exported = json.loads((out / "2025-01-03.json").read_text("utf-8"))
+    assert exported["split"] == "heldout" and exported["mode"] == "blind"
+    # 20 newer Fridays: it becomes dev, and its (blind) mode is kept as stored.
+    for i in range(20):
+        f = tmp_path / f"f{i}.mkv"
+        f.write_bytes(bytes([i + 1]) * 100)
+        reg["projects.import"](str(f), f"2025-03-{i + 1:02d}")
+    assert reg["labels.get"](pid)["split"] == "dev"

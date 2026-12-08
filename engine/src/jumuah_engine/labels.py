@@ -2,7 +2,9 @@
 
 A label holds four event times (seconds from the source start), never cuts. The 20 most
 recent Fridays are the heldout split and are always labelled blind: no proposal is ever
-shown for them.
+shown for them. Label files are keyed by the project folder name (<friday>.json for the
+first recording of a Friday, <friday>-2.json for the second, ...); the label's `friday`
+field stays the date, and splits are per date.
 """
 
 from __future__ import annotations
@@ -19,6 +21,8 @@ from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .rpc import log
+
 if TYPE_CHECKING:
     from .projects import Library
 
@@ -28,7 +32,9 @@ MODES = ("blind", "prefilled")
 SPLITS = ("heldout", "dev")
 HELDOUT_N = 20
 
-# Events a variant may leave null. no_jalsa has no sitting, so the middle two are absent.
+# Events a variant may leave null. The brief specifies only standard, guest_single_language
+# and late_start. The dutch_first (all four required) and no_jalsa (no sitting, so the middle
+# two are absent) rules are an INTERPRETATION and should be confirmed with the owner.
 _NULLABLE: dict[str, frozenset[str]] = {
     "standard": frozenset(),
     "dutch_first": frozenset(),
@@ -38,12 +44,20 @@ _NULLABLE: dict[str, frozenset[str]] = {
 }
 
 _FRIDAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+# A label file is named after its project folder: <friday> or <friday>-<n>.
+_KEY = re.compile(r"\d{4}-\d{2}-\d{2}(-\d+)?")
 
 
 def _check_friday(friday: Any) -> str:
     if not isinstance(friday, str) or not _FRIDAY.fullmatch(friday):
         raise ValueError(f"friday must be YYYY-MM-DD: {friday!r}")
     return friday
+
+
+def _check_key(key: Any) -> str:
+    if not isinstance(key, str) or not _KEY.fullmatch(key):
+        raise ValueError(f"bad label key: {key!r}")
+    return key
 
 
 def validate(label: dict[str, Any]) -> None:
@@ -86,57 +100,71 @@ def assign_splits(fridays: Iterable[str], heldout_n: int = HELDOUT_N) -> dict[st
     return {f: ("heldout" if i >= cut else "dev") for i, f in enumerate(ordered)}
 
 
+def _write_atomic(path: Path, label: dict[str, Any]) -> None:
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        tmp.write_text(json.dumps(label, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 class LabelStore:
-    """One JSON file per Friday, written atomically."""
+    """One JSON file per project folder, written atomically."""
 
     def __init__(self, directory: str | Path):
         self.dir = Path(directory)
         self._lock = threading.Lock()
+        self.corrupt: list[str] = []  # file names skipped by the last entries() call
 
-    def _path(self, friday: str) -> Path:
-        return self.dir / f"{_check_friday(friday)}.json"
+    def _path(self, key: str) -> Path:
+        return self.dir / f"{_check_key(key)}.json"
 
-    def save(self, label: dict[str, Any]) -> None:
+    def save(self, label: dict[str, Any], key: str | None = None) -> None:
         validate(label)
-        path = self._path(label["friday"])
+        path = self._path(key if key is not None else label["friday"])
         with self._lock:
             self.dir.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
-            try:
-                tmp.write_text(json.dumps(label, ensure_ascii=False, indent=2), encoding="utf-8")
-                os.replace(tmp, path)
-            finally:
-                tmp.unlink(missing_ok=True)
+            _write_atomic(path, label)
 
-    def get(self, friday: str) -> dict[str, Any] | None:
-        path = self._path(friday)
+    def get(self, key: str) -> dict[str, Any] | None:
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
+            return json.loads(self._path(key).read_text(encoding="utf-8"))
         except FileNotFoundError:
             return None
 
-    def list(self) -> list[dict[str, Any]]:
-        if not self.dir.is_dir():
-            return []
-        out = []
-        for p in sorted(self.dir.glob("*.json")):
-            if _FRIDAY.fullmatch(p.stem):
-                out.append(json.loads(p.read_text(encoding="utf-8")))
+    def entries(self) -> list[tuple[str, dict[str, Any]]]:
+        """(key, label) for every readable label. Corrupt files are skipped, logged and
+        remembered in `self.corrupt`; they never raise."""
+        corrupt: list[str] = []
+        out: list[tuple[str, dict[str, Any]]] = []
+        if self.dir.is_dir():
+            for p in sorted(self.dir.glob("*.json")):
+                if not _KEY.fullmatch(p.stem):
+                    continue
+                try:
+                    data = json.loads(p.read_text(encoding="utf-8"))
+                except (ValueError, OSError):
+                    data = None
+                if isinstance(data, dict):
+                    out.append((p.stem, data))
+                else:
+                    corrupt.append(p.name)
+                    log(f"labels: skipping unreadable label file {p.name}")
+        self.corrupt = corrupt
         return out
 
-    def export(self, dest: str | Path) -> int:
-        """Copy every label into `dest` (atomically per file). Returns how many."""
+    def list(self) -> list[dict[str, Any]]:
+        return [label for _, label in self.entries()]
+
+    def export(self, dest: str | Path,
+               items: list[tuple[str, dict[str, Any]]] | None = None) -> int:
+        """Write labels into `dest` as <key>.json (atomically per file). Returns how many."""
         dest = Path(dest)
         dest.mkdir(parents=True, exist_ok=True)
         n = 0
-        for label in self.list():
-            target = dest / f"{label['friday']}.json"
-            tmp = target.with_name(f"{target.name}.{uuid.uuid4().hex}.tmp")
-            try:
-                tmp.write_text(json.dumps(label, ensure_ascii=False, indent=2), encoding="utf-8")
-                os.replace(tmp, target)
-            finally:
-                tmp.unlink(missing_ok=True)
+        for key, label in self.entries() if items is None else items:
+            _write_atomic(dest / f"{_check_key(key)}.json", label)
             n += 1
         return n
 
@@ -151,23 +179,46 @@ class LabelService:
     def _lib(self) -> Library:
         return self._get_lib()
 
-    def _split(self, friday: str) -> str:
-        fridays = [p.friday_date for p in self._lib().list()]
-        return assign_splits(fridays).get(friday, "dev")
+    def _splits(self) -> dict[str, str]:
+        return assign_splits(p.friday_date for p in self._lib().list())
+
+    @staticmethod
+    def _normalise(label: dict[str, Any], splits: dict[str, str]) -> dict[str, Any]:
+        """Splits move as new Fridays arrive, and heldout implies blind, whatever is on disk."""
+        out = dict(label)
+        out["split"] = splits.get(out.get("friday", ""), "dev")
+        if out["split"] == "heldout":
+            out["mode"] = "blind"
+        return out
 
     def get(self, project_id: str) -> dict[str, Any]:
         proj = self._lib().get(project_id)
-        split = self._split(proj.friday_date)
-        label = self.store.get(proj.friday_date)
+        split = self._splits().get(proj.friday_date, "dev")
+        label = self.store.get(proj.dir.name)
         if label is not None:
-            label["split"] = split  # splits move as new Fridays arrive
-        # Stage 0 has no detector, so there is never a proposal. Heldout is blind by rule.
-        return {"friday": proj.friday_date, "split": split, "label": label, "proposal": None}
+            if label.get("project_id") != project_id:
+                raise ValueError(
+                    f"label file {proj.dir.name}.json belongs to a different project; refusing it")
+            label = self._normalise(label, {proj.friday_date: split})
+        # Stage 0 has no detector, so there is no proposal source yet. Heldout never has one.
+        proposal = None
+        if split != "heldout":
+            proposal = self._proposal(project_id)
+        return {"friday": proj.friday_date, "split": split, "label": label,
+                "proposal": proposal}
+
+    @staticmethod
+    def _proposal(_project_id: str) -> dict[str, Any] | None:
+        return None  # Stage 1 plugs the detector in here; heldout never reaches this call
 
     def save(self, project_id: str, variant: str, events: dict[str, Any], labeller: str,
              mode: str = "blind") -> dict[str, Any]:
         proj = self._lib().get(project_id)
-        split = self._split(proj.friday_date)
+        split = self._splits().get(proj.friday_date, "dev")
+        existing = self.store.get(proj.dir.name)
+        if existing is not None and existing.get("project_id") != project_id:
+            raise ValueError(
+                f"label file {proj.dir.name}.json belongs to a different project; refusing it")
         label = {
             "friday": proj.friday_date, "project_id": project_id,
             "source": f"obs:{proj.content_key}",
@@ -177,17 +228,24 @@ class LabelService:
             "labeller": labeller,
             "labelled_at": datetime.now(UTC).isoformat(timespec="seconds"),
         }
-        self.store.save(label)
+        self.store.save(label, proj.dir.name)
         return {"label": label}
 
     def list(self) -> list[dict[str, Any]]:
-        splits = assign_splits(p.friday_date for p in self._lib().list())
-        return [{"friday": x["friday"], "project_id": x["project_id"],
-                 "split": splits.get(x["friday"], "dev"), "mode": x["mode"],
-                 "variant": x["variant"], "labelled_at": x["labelled_at"]}
-                for x in self.store.list()]
+        splits = self._splits()
+        out = []
+        for _, x in self.store.entries():
+            n = self._normalise(x, splits)
+            out.append({"friday": n["friday"], "project_id": n["project_id"],
+                        "split": n["split"], "mode": n["mode"],
+                        "variant": n["variant"], "labelled_at": n["labelled_at"]})
+        return out
 
     def export(self, dest: str) -> dict[str, int]:
+        """Takes a path from main (dev builds only): an exception, with projects.import,
+        to the rule that engine RPC takes IDs, never raw paths."""
         if not isinstance(dest, str) or not dest:
             raise ValueError("dest must be a non-empty path")
-        return {"exported": self.store.export(dest)}
+        splits = self._splits()
+        items = [(k, self._normalise(x, splits)) for k, x in self.store.entries()]
+        return {"exported": self.store.export(dest, items)}
