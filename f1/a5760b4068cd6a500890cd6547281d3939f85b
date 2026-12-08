@@ -1,0 +1,22 @@
+app/tests/unit/provision.test.ts
+  s_1dd5fd9a3d50c1::t_61fbca6dbb58a3 628-631,633-637,640-673
+  s_1dd5fd9a3d50c1::t_29443ff7186e55 632,638-639
+app/src/main/setup/provision.ts
+  s_1dd5fd9a3d50c1::t_92479ef3cf2cf6 77-82,218-221,422-424,509-514,517-518,549-551,555
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f1a5760b4068cd6a500890cd6547281d3939f85b",
+  "prompts": {},
+  "sessions": {
+    "s_1dd5fd9a3d50c1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "958a9899-5cf1-47f1-8772-b3c6e08b3e38",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Dawah <ict@alhimmah.nl>"
+    }
+  }
+}
