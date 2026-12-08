@@ -93,6 +93,39 @@ def test_record_stopped_emits_recording_ready_with_spaced_path(fake, tmp_path):
         c.disconnect()
 
 
+def test_recording_ready_has_local_start_time(fake, tmp_path):
+    import os
+    from datetime import datetime
+    rec = tmp_path / "a.mkv"
+    rec.write_bytes(b"x" * 100)
+    # finished 00:05 local on the 5th after a 20 min recording: it started on the 4th
+    end = datetime(2001, 12, 5, 0, 5, 0).timestamp()
+    os.utime(rec, (end, end))
+    q: queue.Queue = queue.Queue()
+    c = make_client(fake, notify=lambda m, p: q.put((m, p)), probe=lambda p: 1200.0)
+    c.connect(PW)
+    try:
+        fake.emit_record_state("OBS_WEBSOCKET_OUTPUT_STOPPED", str(rec))
+        method, params = q.get(timeout=5)
+        assert method == "obs.recording_ready"
+        got = params["recorded_at_local"]
+        assert got == "2001-12-04T23:45:00"
+        assert len(got) == 19 and got[10] == "T"
+    finally:
+        c.disconnect()
+
+
+def test_recording_start_local_uses_earliest_of_birth_and_mtime_minus_duration(tmp_path):
+    import os
+    from datetime import datetime
+    rec = tmp_path / "b.mkv"
+    rec.write_bytes(b"x")
+    end = datetime(2001, 12, 5, 0, 5, 0).timestamp()
+    os.utime(rec, (end, end))
+    start = obs.recording_start_local(rec, 600.0)
+    assert start == "2001-12-04T23:55:00"  # creation time (now) is later than the mtime-based start
+
+
 def test_invalid_recording_not_announced_as_ready(fake, tmp_path):
     rec = tmp_path / "a b.mkv"
     rec.write_bytes(b"x")
@@ -208,3 +241,19 @@ def test_scan_known_keys_param(tmp_path):
     k = content_key(f, 2.0)
     assert reg["obs.scan"](folder_index=0, folders=[str(tmp_path)], known_keys=[k]) == []
     assert Path(reg["obs.scan"](folder_index=0, folders=[str(tmp_path)])[0]) == f
+
+
+def test_recording_start_local_prefers_earlier_birthtime(tmp_path):
+    """A copied/touched file whose mtime is far in the future: when the platform reports a
+    creation time (Windows, macOS) it is earlier than mtime - duration and wins."""
+    import os
+    from datetime import datetime
+    rec = tmp_path / "c.mkv"
+    rec.write_bytes(b"x")
+    future = datetime(2099, 1, 1, 12, 0, 0).timestamp()
+    os.utime(rec, (future, future))
+    start = obs.recording_start_local(rec, 60.0)
+    if hasattr(rec.stat(), "st_birthtime"):
+        assert start < "2099-01-01T00:00:00"
+    else:
+        assert start == "2099-01-01T11:59:00"

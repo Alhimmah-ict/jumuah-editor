@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
-import { EngineLifecycle, type EngineLike } from "./engine/lifecycle";
+import { EngineLifecycle, syncWhenSettled, type EngineLike } from "./engine/lifecycle";
 import { EngineSupervisor } from "./engine/supervisor";
 import { emitEvent, installIpc, registerChannel, type AllowedEvent } from "./ipc/handlers";
 import { MEDIA_SCHEME, MEDIA_SCHEME_PRIVILEGES } from "./media/protocol";
@@ -81,12 +81,8 @@ registerSetup({
   getWindow: () => mainWindow,
   obsStatus: () => obsWatch.getStatus(),
   beforeSwap: () => lifecycle.beforeSwap(),
-  onState: (s) => {
-    // Once setup has settled, make sure the engine runs (a no-op if it already runs the current engine;
-    // restarts it after an aborted swap).
-    if (s.phase === "running" || s.phase === "idle") return;
-    lifecycle.sync().catch((e: unknown) => console.warn(`[engine] start failed: ${String(e)}`));
-  },
+  // Once setup has settled, make sure the engine runs (restarts it after an aborted swap).
+  onState: syncWhenSettled(lifecycle, (m) => console.warn(`[engine] ${m}`)),
 });
 registerMediaIpc();
 registerObsIpc({ watch: obsWatch, call: (m, p) => lifecycle.call(m, p), getWindow: () => mainWindow });
@@ -178,15 +174,25 @@ void app.whenReady().then(() => {
   void lifecycle
     .sync()
     .catch((e: unknown) => console.warn(`[engine] start failed: ${String(e)}`))
-    .finally(() => void obsWatch.start());
+    .finally(() => {
+      if (!quitting) void obsWatch.start();
+    });
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 });
 
-app.on("before-quit", () => {
+let quitting = false;
+app.on("before-quit", (event) => {
+  if (quitting) return; // second pass, after the engine has stopped
+  quitting = true;
+  event.preventDefault();
   obsWatch.stop();
-  void lifecycle.stop();
+  // stop() also turns any queued or later sync() into a no-op, so no engine can start after this point.
+  void lifecycle
+    .stop()
+    .catch((e: unknown) => console.warn(`[engine] stop failed: ${String(e)}`))
+    .finally(() => app.quit());
 });
 
 app.on("window-all-closed", () => {

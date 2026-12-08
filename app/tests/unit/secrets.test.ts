@@ -38,6 +38,40 @@ describe("SecretStore", () => {
     expect(store.get("obs_password")).toBeNull();
   });
 
+  it("on Linux refuses basic_text and unknown backends, accepts a real keyring", () => {
+    for (const backend of ["basic_text", "unknown"]) {
+      const f = path.join(dir, `s-${backend}.bin`);
+      const store = new SecretStore(f, { ...fakeCrypto(), getSelectedStorageBackend: () => backend }, "linux");
+      expect(() => store.set("obs_password", "x")).toThrow(/secure storage is not available/i);
+      expect(() => readFileSync(f)).toThrow();
+    }
+    const ok = new SecretStore(path.join(dir, "ok.bin"), { ...fakeCrypto(), getSelectedStorageBackend: () => "gnome_libsecret" }, "linux");
+    ok.set("obs_password", "x");
+    expect(ok.get("obs_password")).toBe("x");
+    // a throwing probe is treated as unusable
+    const bad = new SecretStore(path.join(dir, "bad.bin"), { ...fakeCrypto(), getSelectedStorageBackend: () => { throw new Error("x"); } }, "linux");
+    expect(() => bad.set("obs_password", "x")).toThrow();
+  });
+
+  it("the backend check does not apply off Linux", () => {
+    const store = new SecretStore(path.join(dir, "w.bin"), { ...fakeCrypto(), getSelectedStorageBackend: () => "basic_text" }, "win32");
+    store.set("obs_password", "x");
+    expect(store.get("obs_password")).toBe("x");
+  });
+
+  it("decrypt failure reads as null", () => {
+    const c = fakeCrypto();
+    const store = new SecretStore(path.join(dir, "secrets.bin"), c);
+    store.set("obs_password", "x");
+    const broken = new SecretStore(path.join(dir, "secrets.bin"), {
+      ...c,
+      decryptString: () => {
+        throw new Error("bad key");
+      },
+    });
+    expect(broken.get("obs_password")).toBeNull();
+  });
+
   it("corrupt file reads as empty and set recovers", () => {
     writeFileSync(path.join(dir, "secrets.bin"), "not json");
     const store = new SecretStore(path.join(dir, "secrets.bin"), fakeCrypto());

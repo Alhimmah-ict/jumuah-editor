@@ -29,6 +29,9 @@ function make(opts: {
   status?: { connected: boolean; streaming: boolean; recording: boolean };
   connectFails?: boolean;
   check?: { auto_record_when_streaming: boolean | null; record_folder: string | null };
+  /** Methods whose promise never settles (a hung OBS). */
+  hang?: string[];
+  engineDown?: boolean;
 }) {
   let settings: Settings = {
     libraryRoot: libDir,
@@ -46,6 +49,8 @@ function make(opts: {
   const deps: ObsWatchDeps = {
     call: async (method, params, sec) => {
       calls.push([method, params, sec]);
+      if (opts.engineDown) throw new Error("engine not running");
+      if (opts.hang?.includes(method)) return new Promise(() => {});
       switch (method) {
         case "obs.connect":
           if (opts.connectFails) throw new Error("connection refused");
@@ -131,13 +136,47 @@ describe("ObsWatch polling", () => {
   });
 
   it("engine down during poll yields disconnected, no throw", async () => {
-    const { watch } = make({});
-    (watch as unknown as { deps: ObsWatchDeps }).deps.call = async () => {
-      throw new Error("engine not running");
-    };
+    const { watch } = make({ engineDown: true });
     await watch.start();
+    expect(watch.getStatus()).toMatchObject({ configured: true, connected: false });
+    watch.stop();
+  });
+
+  it("a hung obs.status times out after 8 s, falls back to disconnected, and polling continues", async () => {
+    const { watch, emitted } = make({ hang: ["obs.status"] });
+    const started = watch.start();
+    await vi.advanceTimersByTimeAsync(7_999);
+    expect(emitted).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    await started;
+    expect(emitted).toHaveLength(1);
+    expect(watch.getStatus()).toEqual({ configured: true, connected: false, streaming: false, recording: false });
+    await vi.advanceTimersByTimeAsync(10_000 + 8_000);
+    expect(emitted.length).toBeGreaterThanOrEqual(2); // not pinned by the earlier hang
+    watch.stop();
+  });
+
+  it("a hung obs.connect on the poll path also times out", async () => {
+    const { watch, emitted } = make({ hang: ["obs.connect"] });
+    const started = watch.start();
+    await vi.advanceTimersByTimeAsync(8_000);
+    await started;
+    expect(emitted).toHaveLength(1);
     expect(watch.getStatus().connected).toBe(false);
     watch.stop();
+  });
+
+  it("stop() during the first poll leaves no interval running", async () => {
+    const { watch, emitted } = make({ hang: ["obs.status"] });
+    const started = watch.start();
+    await vi.advanceTimersByTimeAsync(100);
+    watch.stop();
+    await vi.advanceTimersByTimeAsync(8_000);
+    await started;
+    const n = emitted.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(emitted.length).toBe(n);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 
@@ -195,6 +234,17 @@ describe("ObsWatch recording_ready", () => {
     expect(m.settings().obsFolders).toEqual([obsDir]);
     expect(m.calls.some((c) => c[0] === "obs.check_settings")).toBe(true);
     m.watch.stop();
+  });
+
+  it("record_folder that is relative or a filesystem root is not stored", async () => {
+    for (const bad of ["relative/dir", path.parse(root).root]) {
+      const m = make({ settings: { obsFolders: [] }, check: { auto_record_when_streaming: true, record_folder: bad } });
+      const f = path.join(obsDir, "a.mkv");
+      writeFileSync(f, "x");
+      expect((await m.watch.onRecordingReady({ path: f, recorded_at_local: "2026-12-04T12:00:00" })).imported).toBe(false);
+      expect(m.settings().obsFolders).toEqual([]);
+      expect(imports(m.calls)).toHaveLength(0);
+    }
   });
 
   it("empty obsFolders and no record_folder: refused", async () => {

@@ -32,11 +32,14 @@ export class EngineLifecycle {
   private sup: EngineLike | null = null;
   private key: string | null = null;
   private chain: Promise<unknown> = Promise.resolve();
+  private quitting = false;
+  /** The supervisor gave up (repeated crashes): calls reject until a new engine is started. */
+  private down = false;
 
   constructor(private readonly deps: LifecycleDeps) {}
 
   get running(): boolean {
-    return this.sup !== null;
+    return this.sup !== null && !this.down;
   }
 
   /** Serialise start/stop so overlapping setup events cannot spawn two engines. */
@@ -49,10 +52,11 @@ export class EngineLifecycle {
   /** Start the engine from current.json if it is not already running that engine; restart if it changed. */
   sync(): Promise<void> {
     return this.enqueue(async () => {
+      if (this.quitting) return;
       const cur = await this.deps.readCurrent();
-      if (!cur) return;
+      if (!cur || this.quitting) return;
       const key = `${cur.path}\0${cur.python}`;
-      if (this.sup && this.key === key) return;
+      if (this.sup && !this.down && this.key === key) return;
       await this.stopNow();
       const d = this.deps;
       const sup = d.createSupervisor({
@@ -65,13 +69,18 @@ export class EngineLifecycle {
       });
       sup.onNotification((m, p) => d.onNotification(m, p));
       sup.on("crashed", (code, signal) => d.log(`engine crashed (code ${String(code)}, signal ${String(signal)})`));
-      sup.on("failed", () => d.log("engine failed repeatedly; giving up until the app restarts"));
+      sup.on("failed", () => {
+        if (this.sup !== sup || this.down) return;
+        this.down = true;
+        d.log("engine failed repeatedly; it stays down until setup is retried or the app restarts");
+      });
       sup.on("restarted", () => {
         d.log("engine restarted");
         d.onStarted?.();
       });
       this.sup = sup;
       this.key = key;
+      this.down = false;
       try {
         await sup.start();
       } catch (e) {
@@ -87,6 +96,7 @@ export class EngineLifecycle {
     const sup = this.sup;
     this.sup = null;
     this.key = null;
+    this.down = false;
     if (sup) await sup.stop();
   }
 
@@ -95,14 +105,25 @@ export class EngineLifecycle {
     return this.enqueue(() => this.stopNow());
   }
 
+  /** Final shutdown (app quit): stops the engine and turns every later sync() into a no-op. */
   stop(): Promise<void> {
-    return this.beforeSwap();
+    this.quitting = true;
+    return this.enqueue(() => this.stopNow());
   }
 
   /** Rejects with `Error("engine not running")` while no engine is running. */
   call<T = unknown>(method: string, params?: Record<string, unknown>, secrets?: Record<string, string>): Promise<T> {
     const sup = this.sup;
-    if (!sup) return Promise.reject(new Error("engine not running"));
+    if (!sup || this.down) return Promise.reject(new Error("engine not running"));
     return sup.client.call(method, params, secrets) as Promise<T>;
   }
+}
+
+/** Setup state hook: once setup has settled (ready, error, deferred, needs_it) make sure the engine runs.
+ *  After an aborted engine swap this restarts the engine that beforeSwap stopped. */
+export function syncWhenSettled(lc: Pick<EngineLifecycle, "sync">, log: (m: string) => void): (s: { phase: string }) => void {
+  return (s) => {
+    if (s.phase === "running" || s.phase === "idle") return;
+    lc.sync().catch((e: unknown) => log(`engine start failed: ${e instanceof Error ? e.message : String(e)}`));
+  };
 }

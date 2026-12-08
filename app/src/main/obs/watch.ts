@@ -8,6 +8,7 @@ import { insideRoots } from "../media/protocol";
 import type { Settings } from "../settings";
 
 export const POLL_MS = 10_000;
+export const CALL_TIMEOUT_MS = 8_000;
 export const OBS_PASSWORD = "obs_password";
 
 const HOSTNAME = /^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
@@ -73,6 +74,7 @@ export class ObsWatch {
   private status: ObsStatus;
   private handle: unknown = null;
   private polling: Promise<void> | null = null;
+  private gen = 0;
 
   constructor(private readonly deps: ObsWatchDeps) {
     this.status = this.base();
@@ -89,12 +91,15 @@ export class ObsWatch {
 
   async start(): Promise<void> {
     this.stop();
+    const gen = this.gen;
     await this.pollNow();
+    if (gen !== this.gen) return; // stop() (or another start()) ran while the first poll was in flight
     const t = this.deps.timers ?? { setInterval: (fn, ms) => setInterval(fn, ms), clearInterval: (h) => clearInterval(h as NodeJS.Timeout) };
     this.handle = t.setInterval(() => void this.pollNow(), POLL_MS);
   }
 
   stop(): void {
+    this.gen++;
     if (this.handle === null) return;
     const t = this.deps.timers ?? { clearInterval: (h: unknown) => clearInterval(h as NodeJS.Timeout) };
     t.clearInterval(this.handle);
@@ -113,8 +118,8 @@ export class ObsWatch {
     const next = this.base();
     if (next.configured) {
       try {
-        let r = parseStatus(await this.deps.call("obs.status"));
-        if (!r.connected && (await this.tryConnect())) r = parseStatus(await this.deps.call("obs.status"));
+        let r = parseStatus(await this.rpc("obs.status"));
+        if (!r.connected && (await this.tryConnect())) r = parseStatus(await this.rpc("obs.status"));
         if (r.connected) Object.assign(next, r);
       } catch (e) {
         this.deps.log(`obs status poll failed: ${errText(e)}`);
@@ -122,6 +127,23 @@ export class ObsWatch {
     }
     this.status = next;
     this.deps.emit(next);
+  }
+
+  /** An engine call that gives up after CALL_TIMEOUT_MS, so a hung OBS cannot pin the poll forever. */
+  private rpc(method: string, params?: Record<string, unknown>, secrets?: Record<string, string>): Promise<unknown> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`${method} timed out`)), CALL_TIMEOUT_MS);
+      this.deps.call(method, params, secrets).then(
+        (v) => {
+          clearTimeout(timer);
+          resolve(v);
+        },
+        (e: unknown) => {
+          clearTimeout(timer);
+          reject(e);
+        },
+      );
+    });
   }
 
   private async tryConnect(): Promise<boolean> {
@@ -132,7 +154,7 @@ export class ObsWatch {
         this.deps.log("OBS is configured but no stored password is available");
         return false;
       }
-      await this.deps.call("obs.connect", { host: s.obsHost, port: s.obsPort }, { [OBS_PASSWORD]: password });
+      await this.rpc("obs.connect", { host: s.obsHost, port: s.obsPort }, { [OBS_PASSWORD]: password });
       return true;
     } catch (e) {
       this.deps.log(`obs connect failed: ${errText(e)}`);
@@ -146,7 +168,7 @@ export class ObsWatch {
     this.deps.updateSettings({ obsConfigured: true, obsHost: input.host, obsPort: input.port });
     let error: string | undefined;
     try {
-      await this.deps.call("obs.connect", { host: input.host, port: input.port }, { [OBS_PASSWORD]: input.password });
+      await this.rpc("obs.connect", { host: input.host, port: input.port }, { [OBS_PASSWORD]: input.password });
     } catch (e) {
       error = errText(e);
     }
@@ -184,8 +206,8 @@ export class ObsWatch {
     let settings = this.deps.getSettings();
     if (settings.obsFolders.length === 0) {
       try {
-        const folder = parseCheck(await this.deps.call("obs.check_settings")).record_folder;
-        if (folder) settings = this.deps.updateSettings({ obsFolders: [folder] });
+        const folder = parseCheck(await this.rpc("obs.check_settings")).record_folder;
+        if (folder && usableFolder(folder)) settings = this.deps.updateSettings({ obsFolders: [folder] });
       } catch (e) {
         this.deps.log(`could not read OBS record folder: ${errText(e)}`);
       }
@@ -219,6 +241,13 @@ export class ObsWatch {
     if (!(await insideRoots(file, [s.libraryRoot, ...s.obsFolders]))) throw new Error("path not allowed");
     return (await this.importFile(file, fridayDate) as { result: unknown }).result;
   }
+}
+
+/** A record folder is only trusted when it is absolute and not a filesystem root (e.g. "/" or "C:\"). */
+export function usableFolder(folder: string): boolean {
+  if (!path.isAbsolute(folder)) return false;
+  const resolved = path.resolve(folder);
+  return resolved !== path.parse(resolved).root;
 }
 
 function parseStatus(v: unknown): { connected: boolean; streaming: boolean; recording: boolean } {

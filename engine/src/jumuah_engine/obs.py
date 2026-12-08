@@ -13,6 +13,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +56,22 @@ def validate_recording(path: str | Path, ffprobe: Probe, delay_s: float = 5.0,
     except Exception:  # noqa: BLE001 - unreadable/partial file is simply not valid yet
         return None
     return dur1 if size1 == size2 and dur1 == dur2 else None
+
+
+def recording_start_local(path: str | Path, duration_s: float) -> str:
+    """When the recording STARTED, as local time "YYYY-MM-DDTHH:MM:SS" (the plan's
+    `recorded_at_local`). Local, not UTC: the Friday date is the date on the wall clock.
+
+    Takes the earliest of the file's creation time (st_birthtime: Windows with Python 3.12+
+    and macOS; absent on Linux) and mtime minus the probed duration (mtime is when OBS
+    stopped writing). Using the start, not the end, keeps a recording that crosses midnight
+    on the day it began."""
+    st = Path(path).stat()
+    candidates = [st.st_mtime - max(duration_s, 0.0)]
+    birth = getattr(st, "st_birthtime", None)
+    if birth:
+        candidates.append(birth)
+    return datetime.fromtimestamp(min(candidates)).strftime("%Y-%m-%dT%H:%M:%S")
 
 
 def scan_unprocessed(folder: str | Path, known_keys: set[str], probe: Probe) -> list[Path]:
@@ -183,7 +200,9 @@ class ObsClient:
             dur = validate_recording(path, probe, self._settle_s)
             if dur is not None:
                 if gen == self._gen:
-                    self._notify("obs.recording_ready", {"path": path, "duration_s": dur})
+                    self._notify("obs.recording_ready", {
+                        "path": path, "duration_s": dur,
+                        "recorded_at_local": recording_start_local(path, dur)})
                 return
         except Exception:  # noqa: BLE001, S110
             pass

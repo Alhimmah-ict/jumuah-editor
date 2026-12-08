@@ -10,6 +10,8 @@ export interface SecretCrypto {
   isEncryptionAvailable(): boolean;
   encryptString(plain: string): Buffer;
   decryptString(cipher: Buffer): string;
+  /** Electron, Linux only: "basic_text" and "unknown" mean no real keyring (the key is effectively public). */
+  getSelectedStorageBackend?(): string;
 }
 
 export const UNAVAILABLE_MESSAGE =
@@ -22,7 +24,20 @@ export class SecretStore {
   constructor(
     private readonly file: string,
     private readonly crypto: SecretCrypto,
+    private readonly platform: string = process.platform,
   ) {}
+
+  /** Encryption is available AND, on Linux, backed by a real keyring (not basic_text / unknown). */
+  private usable(): boolean {
+    if (!this.crypto.isEncryptionAvailable()) return false;
+    if (this.platform !== "linux") return true;
+    try {
+      const backend = this.crypto.getSelectedStorageBackend?.();
+      return backend !== "basic_text" && backend !== "unknown";
+    } catch {
+      return false;
+    }
+  }
 
   private read(): Record<string, string> {
     try {
@@ -36,7 +51,7 @@ export class SecretStore {
 
   set(name: string, value: string): void {
     if (!NAME.test(name)) throw new Error("invalid secret name");
-    if (!this.crypto.isEncryptionAvailable()) throw new Error(UNAVAILABLE_MESSAGE);
+    if (!this.usable()) throw new Error(UNAVAILABLE_MESSAGE);
     const map = this.read();
     map[name] = this.crypto.encryptString(value).toString("base64");
     mkdirSync(path.dirname(this.file), { recursive: true });
@@ -56,7 +71,7 @@ export class SecretStore {
 
   get(name: string): string | null {
     const b64 = this.read()[name];
-    if (b64 === undefined || !this.crypto.isEncryptionAvailable()) return null;
+    if (b64 === undefined || !this.usable()) return null;
     try {
       return this.crypto.decryptString(Buffer.from(b64, "base64"));
     } catch {

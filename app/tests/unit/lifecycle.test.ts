@@ -1,27 +1,37 @@
 import { describe, expect, it, vi } from "vitest";
-import { EngineLifecycle, type EngineLike } from "../../src/main/engine/lifecycle";
+import { EngineLifecycle, syncWhenSettled, type EngineLike } from "../../src/main/engine/lifecycle";
 import { artifactResolver } from "../../src/main/media/register";
 import type { SupervisorOptions } from "../../src/main/engine/supervisor";
 
-function setup(current: { path: string; python: string } | null = { path: "/eng/v1", python: "/py/python" }) {
-  const created: Array<{ opts: SupervisorOptions; sup: EngineLike & { handlers: Array<(m: string, p: unknown) => void> } }> = [];
+type Events = Record<string, Array<(...a: unknown[]) => void>>;
+type FakeSup = EngineLike & { handlers: Array<(m: string, p: unknown) => void>; events: Events; start: ReturnType<typeof vi.fn> };
+
+function setup(current: { path: string; python: string } | null = { path: "/eng/v1", python: "/py/python" }, startFails: { n: number } = { n: 0 }) {
+  const created: Array<{ opts: SupervisorOptions; sup: FakeSup }> = [];
+  const logs: string[] = [];
   const call = vi.fn<(m: string, p?: Record<string, unknown>, s?: Record<string, string>) => Promise<unknown>>(async () => ({ path: "/lib/a.mp4" }));
   const notifications: Array<[string, unknown]> = [];
   const lc = new EngineLifecycle({
     readCurrent: async () => current,
     createSupervisor: (opts) => {
       const handlers: Array<(m: string, p: unknown) => void> = [];
+      const events: Events = {};
       const sup = {
         handlers,
-        start: vi.fn(async () => {}),
+        events,
+        start: vi.fn(async () => {
+          if (startFails.n-- > 0) throw new Error("spawn boom");
+        }),
         stop: vi.fn(async () => {}),
         client: { call },
         onNotification: (cb: (m: string, p: unknown) => void) => {
           handlers.push(cb);
           return () => {};
         },
-        on: () => {},
-      } as unknown as EngineLike & { handlers: typeof handlers };
+        on: (ev: string, cb: (...a: unknown[]) => void) => {
+          (events[ev] ??= []).push(cb);
+        },
+      } as unknown as FakeSup;
       created.push({ opts, sup });
       return sup;
     },
@@ -29,9 +39,9 @@ function setup(current: { path: string; python: string } | null = { path: "/eng/
     engineSrcDir: "/res/engine/src",
     getLibraryRoot: () => "/lib",
     onNotification: (m, p) => notifications.push([m, p]),
-    log: () => {},
+    log: (m) => logs.push(m),
   });
-  return { lc, created, call, notifications };
+  return { lc, created, call, notifications, logs };
 }
 
 describe("EngineLifecycle", () => {
@@ -71,6 +81,73 @@ describe("EngineLifecycle", () => {
     expect(lc.running).toBe(false);
     await lc.sync();
     expect(created).toHaveLength(2);
+  });
+
+  it("sync() after stop() does not start an engine (quit race)", async () => {
+    const { lc, created } = setup();
+    await lc.sync();
+    const pending = lc.sync(); // queued before quit
+    await lc.stop();
+    await pending;
+    await lc.sync();
+    expect(created[0].sup.stop).toHaveBeenCalled();
+    expect(created.length).toBe(1);
+    expect(lc.running).toBe(false);
+    await expect(lc.call("x")).rejects.toThrow("engine not running");
+  });
+
+  it("stop() before any sync prevents a later start", async () => {
+    const { lc, created } = setup();
+    await lc.stop();
+    await lc.sync();
+    expect(created).toHaveLength(0);
+  });
+
+  it("supervisor 'failed' marks the engine down once; calls reject; sync restarts it", async () => {
+    const { lc, created, logs, call } = setup();
+    await lc.sync();
+    created[0].sup.events.failed[0]();
+    created[0].sup.events.failed[0]();
+    expect(lc.running).toBe(false);
+    await expect(lc.call("projects.list")).rejects.toThrow(new Error("engine not running"));
+    expect(call).not.toHaveBeenCalled();
+    expect(logs.filter((l) => /failed repeatedly/.test(l))).toHaveLength(1);
+    await lc.sync();
+    expect(created).toHaveLength(2);
+    await lc.call("projects.list");
+    expect(call).toHaveBeenCalledOnce();
+  });
+
+  it("a failed sup.start() leaves the engine down and a retry starts a fresh one", async () => {
+    const { lc, created } = setup(undefined, { n: 1 });
+    await expect(lc.sync()).rejects.toThrow("spawn boom");
+    expect(lc.running).toBe(false);
+    await expect(lc.call("x")).rejects.toThrow("engine not running");
+    await lc.sync();
+    expect(created).toHaveLength(2);
+    expect(lc.running).toBe(true);
+  });
+
+  it("provision failure after beforeSwap restarts the engine via the setup state hook", async () => {
+    const { lc, created } = setup();
+    await lc.sync();
+    const hook = syncWhenSettled(lc, () => {});
+    await lc.beforeSwap(); // provision stops the engine, then fails
+    hook({ phase: "running" });
+    await Promise.resolve();
+    expect(lc.running).toBe(false);
+    hook({ phase: "error" });
+    await vi.waitFor(() => expect(created).toHaveLength(2));
+    expect(lc.running).toBe(true);
+  });
+
+  it("setup hook ignores running and idle", async () => {
+    const { lc, created } = setup();
+    const hook = syncWhenSettled(lc, () => {});
+    hook({ phase: "running" });
+    hook({ phase: "idle" });
+    await lc.stop();
+    expect(created).toHaveLength(0);
   });
 
   it("engine-down calls reject clearly", async () => {
