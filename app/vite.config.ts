@@ -20,6 +20,6 @@ export default defineConfig({
   build: { outDir: "../../dist/renderer", emptyOutDir: true },
   test: {
     root: ".",
-    include: ["tests/unit/**/*.test.ts"],
+    include: ["tests/unit/**/*.test.ts", "tests/integration/**/*.test.ts"],
   },
 });

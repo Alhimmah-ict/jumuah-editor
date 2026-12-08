@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -155,11 +156,21 @@ def projects_registry(
             "artifacts.resolve": resolve}
 
 
+def _test_sleep_handler(_rec: Any, step: str, _progress: Callable[[float, str], None]) -> None:
+    """Test-only job kind: a step named "sleep:<seconds>" sleeps, any other step is instant."""
+    if step.startswith("sleep:"):
+        time.sleep(float(step.split(":", 1)[1]))
+
+
 def default_registry(
     notify: Callable[[str, dict[str, Any]], None] | None = None,
     handlers: dict[str, Handler] | None = None,
     data_dir: str | Path | None = None,
 ) -> dict[str, Callable[..., Any]]:
+    if handlers is None:
+        handlers = {}
+        if os.environ.get("JUMUAH_TEST") == "1":
+            handlers["_test.sleep"] = _test_sleep_handler
     reg: dict[str, Callable[..., Any]] = {"engine.ping": ping, "engine.selftest": selftest}
     reg.update(jobs_registry(notify or (lambda m, p: None), handlers, data_dir))
     reg.update(projects_registry(data_dir))

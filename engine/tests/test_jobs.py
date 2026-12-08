@@ -151,3 +151,28 @@ def test_rpc_submit_status_cancel_resume(tmp_path):
     Server(reg, io.StringIO("\n".join(map(json.dumps, q)) + "\n"), out).serve()
     lines = [json.loads(x) for x in out.getvalue().splitlines()]
     assert lines[0]["result"]["ok"] is True and lines[1]["result"]["resumed"] == 0
+
+
+def test_test_sleep_kind_registered_only_with_jumuah_test(monkeypatch, tmp_path):
+    import time
+    from jumuah_engine.methods import default_registry
+
+    monkeypatch.delenv("JUMUAH_TEST", raising=False)
+    reg = default_registry(data_dir=tmp_path / "a")
+    job = reg["jobs.submit"]("_test.sleep", "p", ["x"])["job_id"]
+    for _ in range(50):
+        st = reg["jobs.status"](job)
+        if st["state"] == "failed":
+            break
+        time.sleep(0.05)
+    assert st["state"] == "failed" and "no handler" in st["error"]
+
+    monkeypatch.setenv("JUMUAH_TEST", "1")
+    reg = default_registry(data_dir=tmp_path / "b")
+    job = reg["jobs.submit"]("_test.sleep", "p", ["a", "sleep:0.1", "c"])["job_id"]
+    for _ in range(100):
+        st = reg["jobs.status"](job)
+        if st["state"] == "done":
+            break
+        time.sleep(0.05)
+    assert st["state"] == "done" and st["done_steps"] == ["a", "sleep:0.1", "c"]
