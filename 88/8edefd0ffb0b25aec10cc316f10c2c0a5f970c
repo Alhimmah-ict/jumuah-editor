@@ -1,0 +1,21 @@
+app/tests/unit/schedule.test.ts
+  s_1dd5fd9a3d50c1::t_a40176e09255e7 1-53
+app/src/main/guard/schedule.ts
+  s_1dd5fd9a3d50c1::t_29311bc71d944e 1-32
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "888edefd0ffb0b25aec10cc316f10c2c0a5f970c",
+  "prompts": {},
+  "sessions": {
+    "s_1dd5fd9a3d50c1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "958a9899-5cf1-47f1-8772-b3c6e08b3e38",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Dawah <ict@alhimmah.nl>"
+    }
+  }
+}
