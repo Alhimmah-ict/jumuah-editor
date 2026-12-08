@@ -3,9 +3,9 @@ const globals = require("globals");
 const tseslint = require("typescript-eslint");
 
 module.exports = tseslint.config(
-  { ignores: ["dist", "node_modules", "test-results", "playwright-report"] },
+  { ignores: ["dist", "release", "node_modules", "test-results", "playwright-report", "build/uv-bin"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   { files: ["**/*.{ts,tsx}"], languageOptions: { globals: { ...globals.node, ...globals.browser } } },
-  { files: ["**/*.js"], rules: { "@typescript-eslint/no-require-imports": "off" }, languageOptions: { globals: globals.node, sourceType: "commonjs" } },
+  { files: ["**/*.js", "**/*.cjs"], rules: { "@typescript-eslint/no-require-imports": "off" }, languageOptions: { globals: globals.node, sourceType: "commonjs" } },
 );

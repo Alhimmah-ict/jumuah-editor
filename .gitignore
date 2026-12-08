@@ -10,3 +10,5 @@ test-media/
 *.wav
 .superpowers/
 engine/.deps/
+release/
+app/build/uv-bin/

@@ -4,7 +4,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*)
-    WIN=1; UV="$(cygpath -u "$LOCALAPPDATA")/Jumuah Editor Dev/bin/uv.exe"; SEP=";"
+    WIN=1; SEP=";"
+    UV="$(cygpath -u "$LOCALAPPDATA")/Jumuah Editor Dev/bin/uv.exe"
+    [ -x "$UV" ] || UV="$(command -v uv || true)"  # CI: uv from setup-uv on PATH
     W() { cygpath -w "$1"; } ;;
   *) WIN=0; UV="$(command -v uv || true)"; SEP=":"; W() { printf '%s' "$1"; } ;;
 esac

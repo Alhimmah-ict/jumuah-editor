@@ -1,0 +1,50 @@
+appId: nl.alhimmah.jumuaheditor
+productName: Jumuah Editor
+asar: true
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**
+  - package.json
+# Everything the setup flow needs lives OUTSIDE the asar (process.resourcesPath):
+#   <resources>/bin/uv(.exe)   <resources>/engine/{src,pyproject.toml,uv.lock}   <resources>/locks
+# The uv binary is fetched (and SHA-256 verified) by `npm run fetch-uv` into build/uv-bin.
+extraResources:
+  - from: build/uv-bin
+    to: bin
+    filter: ["uv", "uv.exe"]
+  - from: ../engine
+    to: engine
+    filter: ["src/**/*", "pyproject.toml", "uv.lock", "!**/__pycache__/**", "!**/*.pyc"]
+  - from: ../locks
+    to: locks
+    filter: ["*.json"]
+afterPack: build/afterPack.cjs
+mac:
+  target:
+    - target: dmg
+      arch: [arm64]
+  identity: "-"
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  category: public.app-category.video
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  # per-user default: %LOCALAPPDATA%\Programs\Jumuah Editor
+linux:
+  target: [AppImage, deb]
+  category: AudioVideo
+  extraResources:
+    - from: build/linux/jumuah-editor.apparmor
+      to: jumuah-editor.apparmor
+  maintainer: Alhimmah ICT <ict@alhimmah.nl>
+deb:
+  afterInstall: build/linux/postinst.sh
+  # electron-builder installs under /opt/<productName>; the profile glob matches it.

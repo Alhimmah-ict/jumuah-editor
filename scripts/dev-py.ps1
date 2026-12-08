@@ -2,7 +2,10 @@
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
 if ($IsLinux -or $IsMacOS) { $uv = (Get-Command uv).Source; $sep = ':' }
-else { $uv = Join-Path $env:LOCALAPPDATA 'Jumuah Editor Dev\bin\uv.exe'; $sep = ';' }
+else {
+  $uv = Join-Path $env:LOCALAPPDATA 'Jumuah Editor Dev\bin\uv.exe'; $sep = ';'
+  if (-not (Test-Path $uv)) { $c = Get-Command uv -ErrorAction SilentlyContinue; if ($c) { $uv = $c.Source } }  # CI: uv on PATH
+}
 if (-not (Test-Path $uv)) { throw "uv not found: $uv" }
 $env:UV_PYTHON_PREFERENCE = 'only-managed'
 

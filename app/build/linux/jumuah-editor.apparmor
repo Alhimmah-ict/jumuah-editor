@@ -1,0 +1,5 @@
+abi <abi/4.0>,
+
+profile jumuah-editor /opt/Jumuah*/jumuah-editor flags=(unconfined) {
+  userns,
+}
