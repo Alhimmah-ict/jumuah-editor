@@ -74,6 +74,12 @@ export interface ProvisionDeps {
   log?: (msg: string) => void;
   /** Task 12 supplies the real detector. Return blocked paths (or true) when the error is a policy block. */
   isPolicyBlock?: (err: unknown) => boolean | string[];
+  /**
+   * Called right before the first rename of an in-place rebuild (the swap replaces an existing live dir).
+   * Use it to stop the engine supervisor so Windows does not hold python.exe open in the live dir. If it
+   * throws, the flip is aborted: the live dir and current.json are untouched and `.new` is kept for resume.
+   */
+  beforeSwap?: () => Promise<void>;
   /** macOS only (Task 11b). */
   resignTree?: (dir: string) => Promise<void>;
 }
@@ -209,6 +215,10 @@ const exists = (fs: ProvisionFs, p: string): Promise<boolean> =>
  * plus a fresh selftest). Healthy: prune and return ready (or flip back, for the rollback target). Damaged:
  * rebuild side by side in `engine-<v>.new` (own state file, resumable), then swap dirs at the flip. The live
  * dir is never deleted before the new build has passed its selftest.
+ *
+ * In-place rebuild and the engine supervisor: on Windows the swap renames the live `engine-<v>` dir, which
+ * fails with EBUSY/EPERM while the supervisor runs python.exe from it. Callers must stop the supervisor
+ * before such a rebuild can complete, or pass `deps.beforeSwap` to do so just before the first rename.
  */
 export async function provision(version: string, deps: ProvisionDeps): Promise<ProvisionResult> {
   const { fs, paths, platform } = deps;
@@ -409,7 +419,9 @@ export async function provision(version: string, deps: ProvisionDeps): Promise<P
         python: st.python!,
         previous: old ? (old.version === version ? old.previous : refOf(old)) : null,
       };
-      if (rebuild) await swapDirs(fs, engineDir, buildDir);
+      // Deps were installed under `.new` and are moved into place here. Any path baked into them at install
+      // time may now be wrong; the next fast-path health check re-runs the selftest and catches that.
+      if (rebuild) await swapDirs(fs, engineDir, buildDir, deps.beforeSwap);
       await writeAtomic(fs, currentFile, next);
       await fs.rm(`${engineDir}.old`, { recursive: true, force: true }).catch((e: unknown) => {
         deps.log?.(`could not delete ${engineDir}.old: ${String(e)}`);
@@ -494,10 +506,16 @@ export async function rollback(
 }
 
 /** engine-<v> -> engine-<v>.old, engine-<v>.new -> engine-<v>; on failure of the second rename, put .old back. */
-async function swapDirs(fs: ProvisionFs, live: string, fresh: string): Promise<void> {
+async function swapDirs(
+  fs: ProvisionFs,
+  live: string,
+  fresh: string,
+  beforeSwap?: () => Promise<void>,
+): Promise<void> {
   const old = `${live}.old`;
-  await fs.rm(old, { recursive: true, force: true });
   const hadLive = await exists(fs, live);
+  if (hadLive) await beforeSwap?.();
+  await fs.rm(old, { recursive: true, force: true });
   if (hadLive) await renameRetry(fs, live, old);
   try {
     await renameRetry(fs, fresh, live);
@@ -528,9 +546,13 @@ async function recoverAndClean(
       }
     }
     const targets = new Set([cur?.version, cur?.previous?.version].filter(Boolean) as string[]);
+    const keepNames = new Set(
+      [cur, cur?.previous ?? null].filter((r): r is NonNullable<typeof r> => !!r).map((r) => p.basename(r.path)),
+    );
     for (const name of (await fs.readdir(engineRoot)) as string[]) {
       const m = /^engine-(.+).(old|new)$/.exec(name);
       if (!m) continue;
+      if (keepNames.has(name)) continue; // a real target whose version happens to end in .old/.new
       const base = p.join(engineRoot, `engine-${m[1]}`);
       const stale = m[2] === "old" ? await exists(fs, base) : !targets.has(m[1]!);
       if (stale) await fs.rm(p.join(engineRoot, name), { recursive: true, force: true });

@@ -625,6 +625,52 @@ describe("crash windows and resume validation", () => {
     expect(await dirs(h)).toEqual(["engine-1.0.0"]);
   });
 
+  it("beforeSwap runs once before the first rename on an in-place rebuild, not for a new version", async () => {
+    const h = harness();
+    const seen: number[] = [];
+    h.deps.beforeSwap = async () => {
+      seen.push(h.renames.filter(([, to]) => to.endsWith("engine-1.0.0.old")).length);
+    };
+    await provision("1.0.0", h.deps);
+    expect(seen).toEqual([]);
+    await rm(join(h.engineRoot, "engine-1.0.0", "selftest.ok"));
+    expect((await provision("1.0.0", h.deps)).state).toBe("ready");
+    expect(seen).toEqual([0]); // called once, before the live dir was renamed to .old
+    expect(h.renames.some(([, to]) => to.endsWith("engine-1.0.0.old"))).toBe(true);
+  });
+
+  it("a throwing beforeSwap aborts the flip, keeps live dir and .new, and the next run resumes", async () => {
+    const h = harness();
+    await provision("1.0.0", h.deps);
+    const live = join(h.engineRoot, "engine-1.0.0");
+    await rm(join(live, "selftest.ok"));
+    const cur = await readFile(join(h.engineRoot, "current.json"), "utf8");
+    h.deps.beforeSwap = async () => {
+      throw new Error("supervisor stuck");
+    };
+    await expect(provision("1.0.0", h.deps)).rejects.toThrow(/supervisor stuck/);
+    expect(await exists(join(live, "deps"))).toBe(true);
+    expect(await exists(`${live}.new`)).toBe(true);
+    expect(await exists(`${live}.old`)).toBe(false);
+    expect(await readFile(join(h.engineRoot, "current.json"), "utf8")).toBe(cur);
+    h.deps.beforeSwap = undefined;
+    const before = h.calls.length;
+    expect((await provision("1.0.0", h.deps)).state).toBe("ready");
+    expect(h.calls.slice(before).some((c) => c.args[0] === "pip")).toBe(false);
+    expect(await dirs(h)).toEqual(["engine-1.0.0"]);
+  });
+
+  it("a version literally named 1.0.0-new is not treated as a .new dir", async () => {
+    const h = harness();
+    await provision("1.0.0", h.deps);
+    await provision("1.0.0-new", h.deps);
+    await provision("1.0.1", h.deps);
+    expect(await dirs(h)).toContain("engine-1.0.0-new");
+    expect((await provision("1.0.1", h.deps)).state).toBe("ready");
+    expect(await dirs(h)).toContain("engine-1.0.0-new");
+    expect((await readCur(h)).previous?.version).toBe("1.0.0-new");
+  });
+
   it("spawn env hygiene", async () => {
     const h = harness();
     await provision("1.0.0", h.deps);
