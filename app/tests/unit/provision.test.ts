@@ -522,6 +522,109 @@ describe("crash windows and resume validation", () => {
     expect(await dirs(h)).toEqual(["engine-1.0.0", "engine-1.1.0"]);
   });
 
+  const exists = (p: string) => stat(p).then(() => true, () => false);
+
+  it("deferred rebuild of a damaged current resumes without redoing finished steps", async () => {
+    let streaming = false;
+    const h = harness({ obs: () => ({ ...OK_OBS, streaming }) });
+    await provision("1.0.0", h.deps);
+    await rm(join(h.engineRoot, "engine-1.0.0", "deps"), { recursive: true });
+    const base = h.deps.runner;
+    h.deps.runner = async (s) => {
+      const r = await base(s);
+      if (s.args[0] === "pip") streaming = true;
+      return r;
+    };
+    const before = h.calls.length;
+    expect(await provision("1.0.0", h.deps)).toEqual({ state: "deferred", reason: "obs_active" });
+    expect(await exists(join(h.engineRoot, "engine-1.0.0.new", "deps"))).toBe(true);
+    streaming = false;
+    const mid = h.calls.length;
+    expect((await provision("1.0.0", h.deps)).state).toBe("ready");
+    const later = h.calls.slice(mid);
+    expect(later.some((c) => c.args[0] === "pip" || c.args[0] === "export")).toBe(false);
+    expect(later.some((c) => c.args[0] === "python")).toBe(false);
+    expect(later.some((c) => c.args.includes("download"))).toBe(true);
+    expect(h.calls.slice(before).filter((c) => c.args[0] === "pip")).toHaveLength(1);
+    expect(await dirs(h)).toEqual(["engine-1.0.0"]);
+    expect(await exists(join(h.engineRoot, "engine-1.0.0", "deps"))).toBe(true);
+    expect((await readCur(h)).version).toBe("1.0.0");
+  });
+
+  it("crash mid-rebuild leaves the live dir and current.json intact", async () => {
+    const h = harness();
+    await provision("1.0.0", h.deps);
+    const cur = await readFile(join(h.engineRoot, "current.json"), "utf8");
+    await rm(join(h.engineRoot, "engine-1.0.0", "selftest.ok"));
+    const base = h.deps.runner;
+    h.deps.runner = async (s) => (s.args[0] === "pip" ? { code: 1, stdout: "", stderr: "crash" } : base(s));
+    await expect(provision("1.0.0", h.deps)).rejects.toThrow(/deps failed/);
+    expect(await exists(join(h.engineRoot, "engine-1.0.0", "deps"))).toBe(true);
+    expect(await readFile(join(h.engineRoot, "current.json"), "utf8")).toBe(cur);
+  });
+
+  it("crash during the swap after the first rename recovers on the next run", async () => {
+    const h = harness();
+    await provision("1.0.0", h.deps);
+    await rm(join(h.engineRoot, "engine-1.0.0", "selftest.ok"));
+    const live = join(h.engineRoot, "engine-1.0.0");
+    h.hooks.failRename = (to) => to === live; // second rename and the restore both "die"
+    await expect(provision("1.0.0", h.deps)).rejects.toThrow(/rename/);
+    expect(await exists(live)).toBe(false);
+    expect(await exists(`${live}.old`)).toBe(true);
+    h.hooks.failRename = undefined;
+    const before = h.calls.length;
+    expect((await provision("1.0.0", h.deps)).state).toBe("ready");
+    expect(h.calls.slice(before).some((c) => c.args[0] === "pip")).toBe(false);
+    expect(await dirs(h)).toEqual(["engine-1.0.0"]);
+    expect(await exists(join(live, "selftest.ok"))).toBe(true);
+    expect(await exists(join(live, "deps"))).toBe(true);
+    expect((await readCur(h)).version).toBe("1.0.0");
+  });
+
+  it("failed second rename puts the old dir back", async () => {
+    const h = harness();
+    await provision("1.0.0", h.deps);
+    await rm(join(h.engineRoot, "engine-1.0.0", "selftest.ok"));
+    const live = join(h.engineRoot, "engine-1.0.0");
+    let n = 0;
+    h.hooks.failRename = (to) => to === live && n++ === 0;
+    await expect(provision("1.0.0", h.deps)).rejects.toThrow(/rename/);
+    expect(await exists(join(live, "deps"))).toBe(true);
+    expect(await exists(`${live}.old`)).toBe(false);
+  });
+
+  it("transient selftest failure keeps the live dir until the new build passes", async () => {
+    const h = harness();
+    await provision("1.0.0", h.deps);
+    const live = join(h.engineRoot, "engine-1.0.0");
+    let first = true;
+    const base = h.deps.runner;
+    let liveAtPip: boolean | null = null;
+    h.deps.runner = async (s) => {
+      if (s.args.includes("--selftest") && first) {
+        first = false;
+        return { code: 1, stdout: "", stderr: "transient" };
+      }
+      if (s.args[0] === "pip") liveAtPip = await exists(join(live, "deps"));
+      return base(s);
+    };
+    expect((await provision("1.0.0", h.deps)).state).toBe("ready");
+    expect(liveAtPip).toBe(true);
+    expect(await dirs(h)).toEqual(["engine-1.0.0"]);
+    expect(await exists(join(live, "deps"))).toBe(true);
+    expect(await exists(`${live}.new`)).toBe(false);
+  });
+
+  it("stale .new/.old dirs not pointed at are cleaned", async () => {
+    const h = harness();
+    await provision("1.0.0", h.deps);
+    await mkdir(join(h.engineRoot, "engine-9.9.9.new"), { recursive: true });
+    await mkdir(join(h.engineRoot, "engine-1.0.0.old"), { recursive: true });
+    await provision("1.0.0", h.deps);
+    expect(await dirs(h)).toEqual(["engine-1.0.0"]);
+  });
+
   it("spawn env hygiene", async () => {
     const h = harness();
     await provision("1.0.0", h.deps);

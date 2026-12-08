@@ -70,9 +70,9 @@ export interface ProvisionDeps {
   obs: () => ObsStatus;
   now: () => Date;
   progress: (p: { step: StepName; index: number; total: number }) => void;
-  /** Task 12 supplies the real detector. Return blocked paths (or true) when the error is a policy block. */
   /** Diagnostics sink (e.g. a failed best-effort prune). */
   log?: (msg: string) => void;
+  /** Task 12 supplies the real detector. Return blocked paths (or true) when the error is a policy block. */
   isPolicyBlock?: (err: unknown) => boolean | string[];
   /** macOS only (Task 11b). */
   resignTree?: (dir: string) => Promise<void>;
@@ -200,15 +200,26 @@ const exists = (fs: ProvisionFs, p: string): Promise<boolean> =>
     () => false,
   );
 
+/**
+ * Provision engine `version`. Never throws for a guard block: returns {state:"deferred"} and a later call
+ * resumes at the first unfinished step. This includes the healthy fast path below, which also returns
+ * "deferred" during a block window (its selftest is a spawn like any other).
+ *
+ * Re-provisioning a version that current.json or previous points at first health-checks it (outputs exist
+ * plus a fresh selftest). Healthy: prune and return ready (or flip back, for the rollback target). Damaged:
+ * rebuild side by side in `engine-<v>.new` (own state file, resumable), then swap dirs at the flip. The live
+ * dir is never deleted before the new build has passed its selftest.
+ */
 export async function provision(version: string, deps: ProvisionDeps): Promise<ProvisionResult> {
   const { fs, paths, platform } = deps;
   const p = flavor(platform);
   const engineRoot = paths.engineRoot;
   const engineDir = p.join(engineRoot, `engine-${version}`);
-  const depsDir = p.join(engineDir, "deps");
-  const reqFile = p.join(engineDir, "requirements.txt");
-  const stateFile = p.join(engineRoot, `provision-${version}.json`);
-  const okFile = p.join(engineDir, "selftest.ok");
+  let buildDir = engineDir;
+  let depsDir = p.join(buildDir, "deps");
+  let reqFile = p.join(buildDir, "requirements.txt");
+  let stateFile = p.join(engineRoot, `provision-${version}.json`);
+  let okFile = p.join(buildDir, "selftest.ok");
   const engineProject = p.join(deps.resourcesPath, "engine");
   const engineSrc = p.join(engineProject, "src");
   const lock = p.join(deps.resourcesPath, "locks", "ffmpeg.lock.json");
@@ -222,7 +233,15 @@ export async function provision(version: string, deps: ProvisionDeps): Promise<P
     UV_NO_CONFIG: "1",
   };
   const uvEnv = { ...baseEnv, UV_PYTHON_INSTALL_DIR: paths.pythonDir, UV_CACHE_DIR: paths.uvCache };
-  const pyEnv = { ...baseEnv, PYTHONPATH: [engineSrc, depsDir].join(platform === "win32" ? ";" : ":") };
+  let pyEnv = { ...baseEnv, PYTHONPATH: [engineSrc, depsDir].join(platform === "win32" ? ";" : ":") };
+  const setBuild = (dir: string, stateName: string): void => {
+    buildDir = dir;
+    depsDir = p.join(dir, "deps");
+    reqFile = p.join(dir, "requirements.txt");
+    okFile = p.join(dir, "selftest.ok");
+    stateFile = p.join(engineRoot, stateName);
+    pyEnv = { ...baseEnv, PYTHONPATH: [engineSrc, depsDir].join(platform === "win32" ? ";" : ":") };
+  };
 
   await fs.mkdir(engineRoot, { recursive: true });
 
@@ -277,7 +296,8 @@ export async function provision(version: string, deps: ProvisionDeps): Promise<P
   };
 
   const currentNow = await readJson<CurrentJson>(fs, currentFile);
-  let forceRebuild = false;
+  await recoverAndClean(fs, engineRoot, currentNow, platform, deps.log);
+  let rebuild = false;
   if (currentNow && (currentNow.version === version || currentNow.previous?.version === version)) {
     const isCurrent = currentNow.version === version;
     const ref = isCurrent ? currentNow : currentNow.previous!;
@@ -285,6 +305,7 @@ export async function provision(version: string, deps: ProvisionDeps): Promise<P
     if (reason) return { state: "deferred", reason };
     if (await healthy(ref)) {
       await fs.rm(stateFile, { force: true });
+      await fs.rm(p.join(engineRoot, `provision-${version}.new.json`), { force: true });
       if (isCurrent) {
         // Healthy and live (maybe a crash left stale dirs): just finish pruning.
         await safePrune(currentNow);
@@ -295,22 +316,24 @@ export async function provision(version: string, deps: ProvisionDeps): Promise<P
       await safePrune(next);
       return { state: "ready", backend: next.backend, enginePath: next.path };
     }
-    forceRebuild = true; // damaged: rebuild; current.json stays valid until the flip
+    // Damaged: rebuild side by side; the live dir and current.json stay untouched until the flip swaps them.
+    rebuild = true;
+    setBuild(`${engineDir}.new`, `provision-${version}.new.json`);
   }
 
-  let state: State | null = forceRebuild ? null : parseState(await readJson<unknown>(fs, stateFile));
+  let state: State | null = parseState(await readJson<unknown>(fs, stateFile));
   if (state) {
     state.done = await validPrefix(state);
   } else {
     await fs.rm(stateFile, { force: true }); // corrupt or missing
-    const ok = forceRebuild ? null : parseOk(await readJson<unknown>(fs, okFile));
+    const ok = parseOk(await readJson<unknown>(fs, okFile));
     const cand: State | null = ok
       ? { done: plan.filter((x) => x !== "flip"), python: ok.python, backend: ok.backend }
       : null;
     if (cand && (await validPrefix(cand)).length === cand.done.length) {
       state = cand;
     } else {
-      await fs.rm(engineDir, { recursive: true, force: true }); // stale dir without a passing selftest
+      await fs.rm(buildDir, { recursive: true, force: true }); // stale dir without a passing selftest
       state = { done: [] };
     }
   }
@@ -354,7 +377,7 @@ export async function provision(version: string, deps: ProvisionDeps): Promise<P
       st.backend = backend;
     },
     deps: async () => {
-      await fs.mkdir(engineDir, { recursive: true });
+      await fs.mkdir(buildDir, { recursive: true });
       await uv("deps", [
         "export", "--frozen", "--no-dev", "--no-emit-project", "--no-emit-workspace", "--extra", st.backend!,
         "--project", engineProject, "-o", reqFile,
@@ -371,7 +394,7 @@ export async function provision(version: string, deps: ProvisionDeps): Promise<P
       await py("ffmpeg", ["-m", "jumuah_engine", "install-ffmpeg", "--lock", lock, "--dir", paths.ffmpegDir]);
     },
     resign: async () => {
-      if (platform === "darwin" && deps.resignTree) await deps.resignTree(engineDir);
+      if (platform === "darwin" && deps.resignTree) await deps.resignTree(buildDir);
     },
     selftest: async () => {
       await py("selftest", ["-m", "jumuah_engine", "--selftest"]);
@@ -386,7 +409,11 @@ export async function provision(version: string, deps: ProvisionDeps): Promise<P
         python: st.python!,
         previous: old ? (old.version === version ? old.previous : refOf(old)) : null,
       };
+      if (rebuild) await swapDirs(fs, engineDir, buildDir);
       await writeAtomic(fs, currentFile, next);
+      await fs.rm(`${engineDir}.old`, { recursive: true, force: true }).catch((e: unknown) => {
+        deps.log?.(`could not delete ${engineDir}.old: ${String(e)}`);
+      });
       await safePrune(next);
     },
   };
@@ -464,4 +491,51 @@ export async function rollback(
   const next: CurrentJson = { ...cur.previous, previous: refOf(cur) };
   await writeAtomic(fs, file, next);
   return next;
+}
+
+/** engine-<v> -> engine-<v>.old, engine-<v>.new -> engine-<v>; on failure of the second rename, put .old back. */
+async function swapDirs(fs: ProvisionFs, live: string, fresh: string): Promise<void> {
+  const old = `${live}.old`;
+  await fs.rm(old, { recursive: true, force: true });
+  const hadLive = await exists(fs, live);
+  if (hadLive) await renameRetry(fs, live, old);
+  try {
+    await renameRetry(fs, fresh, live);
+  } catch (e) {
+    if (hadLive) await renameRetry(fs, old, live);
+    throw e;
+  }
+}
+
+/**
+ * Startup housekeeping. (1) A swap that died after the first rename leaves current/previous pointing at a
+ * missing dir with `<dir>.old` present: put it back. (2) Remove `.old` dirs whose live dir exists and
+ * `.new` dirs of versions that current/previous do not point at.
+ */
+async function recoverAndClean(
+  fs: ProvisionFs,
+  engineRoot: string,
+  cur: CurrentJson | null,
+  platform: Platform,
+  log?: (m: string) => void,
+): Promise<void> {
+  const p = flavor(platform);
+  try {
+    for (const ref of [cur, cur?.previous ?? null]) {
+      if (!ref) continue;
+      if (!(await exists(fs, ref.path)) && (await exists(fs, `${ref.path}.old`))) {
+        await renameRetry(fs, `${ref.path}.old`, ref.path);
+      }
+    }
+    const targets = new Set([cur?.version, cur?.previous?.version].filter(Boolean) as string[]);
+    for (const name of (await fs.readdir(engineRoot)) as string[]) {
+      const m = /^engine-(.+).(old|new)$/.exec(name);
+      if (!m) continue;
+      const base = p.join(engineRoot, `engine-${m[1]}`);
+      const stale = m[2] === "old" ? await exists(fs, base) : !targets.has(m[1]!);
+      if (stale) await fs.rm(p.join(engineRoot, name), { recursive: true, force: true });
+    }
+  } catch (e) {
+    log?.(`startup cleanup failed: ${String(e)}`);
+  }
 }
