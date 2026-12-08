@@ -1,0 +1,36 @@
+app/src/renderer/screens/Setup.tsx
+  s_1dd5fd9a3d50c1::t_5e207d851a3676 2,50-53
+app/src/main/setup/policyBlock.ts
+  s_1dd5fd9a3d50c1::t_ab0611d43dfe78 1-32
+app/tests/unit/provision.test.ts
+  s_1dd5fd9a3d50c1::t_57b79f8026a145 336-354
+app/tests/unit/policyBlock.test.ts
+  s_1dd5fd9a3d50c1::t_724785608ee165 29-50
+  s_1dd5fd9a3d50c1::t_ab0611d43dfe78 1-2,5-28
+  s_1dd5fd9a3d50c1::t_5e207d851a3676 3-4
+app/src/main/setup/provision.ts
+  s_1dd5fd9a3d50c1::t_991beb5e79404b 8,77-78,168-169,362,467-471
+app/src/renderer/itRequestText.ts
+  s_1dd5fd9a3d50c1::t_5e207d851a3676 1-13
+app/src/main/setup/register.ts
+  s_1dd5fd9a3d50c1::t_af58381decd481 5,10,42-43,60,88-90
+  s_1dd5fd9a3d50c1::t_6520ce01eac390 91
+app/src/renderer/screens/AskIT.tsx
+  s_1dd5fd9a3d50c1::t_af58381decd481 1-39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "38fc7654ff580ec9c7221066d62fb7d4d260a77f",
+  "prompts": {},
+  "sessions": {
+    "s_1dd5fd9a3d50c1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "958a9899-5cf1-47f1-8772-b3c6e08b3e38",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Dawah <ict@alhimmah.nl>"
+    }
+  }
+}
