@@ -10,7 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import __version__, ffmpeg_tools, obs
+from . import __version__, ffmpeg_tools, labels, obs
 from .jobs import Handler, JobStore, Runner
 from .projects import Library
 
@@ -116,25 +116,54 @@ def ffmpeg_registry(data_dir: str | Path | None = None) -> dict[str, Callable[..
     return {"ffmpeg.capabilities": capabilities}
 
 
-def projects_registry(
+def library_getter(
     data_dir: str | Path | None = None,
     library_dir: str | Path | None = None,
     probe: Callable[[Path], float] | None = None,
-) -> dict[str, Callable[..., Any]]:
-    """projects.* and artifacts.* RPC methods. The DB (projects.db) lives in `data_dir`
-    / JUMUAH_DATA_DIR / cwd; the library root is `library_dir` / JUMUAH_LIBRARY_DIR /
-    <data dir>/library. Opened lazily. `probe` is injectable; the default uses ffprobe when installed."""
+) -> Callable[[], Library]:
+    """Lazy, locked, memoised Library factory."""
     state: dict[str, Library] = {}
     init_lock = threading.Lock()
 
     def lib() -> Library:
         with init_lock:
             if "lib" not in state:
-                base = Path(data_dir or os.environ.get("JUMUAH_DATA_DIR") or os.getcwd())
+                base = _data_base(data_dir)
                 root = library_dir or os.environ.get("JUMUAH_LIBRARY_DIR") or base / "library"
-                state["lib"] = Library(root, base / "projects.db",
-                                   probe or make_probe(base))
+                state["lib"] = Library(root, base / "projects.db", probe or make_probe(base))
             return state["lib"]
+
+    return lib
+
+
+def labels_registry(
+    data_dir: str | Path | None = None,
+    library_dir: str | Path | None = None,
+    probe: Callable[[Path], float] | None = None,
+    get_lib: Callable[[], Library] | None = None,
+) -> dict[str, Callable[..., Any]]:
+    """labels.* RPC methods. Labels live in <data dir>/labels/<friday>.json.
+
+    labels.export takes its destination from main (dev builds only; main enforces that),
+    which is why it is the second RPC besides projects.import that accepts a path."""
+    svc = labels.LabelService(
+        labels.LabelStore(_data_base(data_dir) / "labels"),
+        get_lib or library_getter(data_dir, library_dir, probe))
+    return {"labels.get": svc.get, "labels.save": svc.save, "labels.list": svc.list,
+            "labels.export": svc.export}
+
+
+def projects_registry(
+    data_dir: str | Path | None = None,
+    library_dir: str | Path | None = None,
+    probe: Callable[[Path], float] | None = None,
+    get_lib: Callable[[], Library] | None = None,
+) -> dict[str, Callable[..., Any]]:
+    """projects.* and artifacts.* RPC methods. The DB (projects.db) lives in `data_dir`
+    / JUMUAH_DATA_DIR / cwd; the library root is `library_dir` / JUMUAH_LIBRARY_DIR /
+    <data dir>/library. Opened lazily. `probe` is injectable; the default uses ffprobe when installed.
+    `get_lib` lets other registries (labels) share the same Library."""
+    lib = get_lib or library_getter(data_dir, library_dir, probe)
 
     def list_() -> list[dict[str, Any]]:
         return [p.to_dict() for p in lib().list()]
@@ -173,7 +202,9 @@ def default_registry(
             handlers["_test.sleep"] = _test_sleep_handler
     reg: dict[str, Callable[..., Any]] = {"engine.ping": ping, "engine.selftest": selftest}
     reg.update(jobs_registry(notify or (lambda m, p: None), handlers, data_dir))
-    reg.update(projects_registry(data_dir))
+    shared_lib = library_getter(data_dir)
+    reg.update(projects_registry(data_dir, get_lib=shared_lib))
+    reg.update(labels_registry(data_dir, get_lib=shared_lib))
     reg.update(ffmpeg_registry(data_dir))
     reg.update(obs_registry(notify or (lambda m, p: None), data_dir))
     return reg

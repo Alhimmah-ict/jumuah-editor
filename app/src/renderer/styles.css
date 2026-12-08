@@ -1,0 +1,22 @@
+/* The CSP forbids inline styles, so all styling lives here. */
+.label-video {
+  display: block;
+  width: 100%;
+  max-width: 720px;
+  background: #000;
+  margin: 12px 0;
+}
+
+.label-events {
+  list-style: none;
+  padding: 0;
+}
+
+.label-events li {
+  margin: 8px 0;
+}
+
+.library-list {
+  list-style: none;
+  padding: 0;
+}

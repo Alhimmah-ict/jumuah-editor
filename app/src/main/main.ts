@@ -7,6 +7,7 @@ import { z } from "zod";
 import { EngineLifecycle, syncWhenSettled, type EngineLike } from "./engine/lifecycle";
 import { EngineSupervisor } from "./engine/supervisor";
 import { emitEvent, installIpc, registerChannel, type AllowedEvent } from "./ipc/handlers";
+import { registerLabelsIpc } from "./labels/register";
 import { MEDIA_SCHEME, MEDIA_SCHEME_PRIVILEGES } from "./media/protocol";
 import { registerMedia, registerMediaIpc } from "./media/register";
 import { registerObsIpc } from "./obs/register";
@@ -85,6 +86,7 @@ registerSetup({
   onState: syncWhenSettled(lifecycle, (m) => console.warn(`[engine] ${m}`)),
 });
 registerMediaIpc();
+registerLabelsIpc({ call: (m, p) => lifecycle.call(m, p), isPackaged: app.isPackaged, repoRoot: resourcesPath });
 registerObsIpc({ watch: obsWatch, call: (m, p) => lifecycle.call(m, p), getWindow: () => mainWindow });
 
 function isOwnOrigin(url: string): boolean {
