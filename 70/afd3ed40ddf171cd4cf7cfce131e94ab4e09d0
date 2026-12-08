@@ -1,0 +1,36 @@
+app/vite.config.ts
+  s_1dd5fd9a3d50c1::t_8276e3bfd2753f 23
+app/tests/unit/supervisor.test.ts
+  s_1dd5fd9a3d50c1::t_9c9132506a3f36 1-53,55,57-102
+  s_1dd5fd9a3d50c1::t_c0a6dc1e168546 54,56
+app/tests/fixtures/fake-engine.js
+  s_1dd5fd9a3d50c1::t_9c9132506a3f36 1-13,15-21
+  s_1dd5fd9a3d50c1::t_a5c0fbb535fcdd 14
+engine/src/jumuah_engine/methods.py
+  s_1dd5fd9a3d50c1::t_a226c2769063d3 8,159-164,170-173
+engine/tests/test_jobs.py
+  s_1dd5fd9a3d50c1::t_4e843c7354e4e1 154-178
+app/src/main/engine/rpcClient.ts
+  s_1dd5fd9a3d50c1::t_4cc4a9970b93e4 1-107
+app/tests/integration/engine-crash.test.ts
+  s_1dd5fd9a3d50c1::t_8276e3bfd2753f 1-86
+app/src/main/engine/supervisor.ts
+  s_1dd5fd9a3d50c1::t_8276e3bfd2753f 118-122
+  s_1dd5fd9a3d50c1::t_4cc4a9970b93e4 1-117,123-143
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "70afd3ed40ddf171cd4cf7cfce131e94ab4e09d0",
+  "prompts": {},
+  "sessions": {
+    "s_1dd5fd9a3d50c1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "958a9899-5cf1-47f1-8772-b3c6e08b3e38",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Dawah <ict@alhimmah.nl>"
+    }
+  }
+}
