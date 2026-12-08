@@ -120,14 +120,15 @@ jobs:
         run: npm run fetch-uv
       - name: electron-builder --dir
         working-directory: app
-        run: npx electron-builder --dir
+        run: npx electron-builder --dir --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
 
       - name: Check bundled resources
         working-directory: app
         run: |
-          R="$(ls -d release/*unpacked/resources release/mac*/*.app/Contents/Resources 2>/dev/null | head -1)"
+          R="$(find release -maxdepth 4 -type d ( -path "*unpacked/resources" -o -path "*.app/Contents/Resources" ) | head -1)"
+          test -n "$R"
           echo "resources: $R"
           ls "$R" "$R/bin" "$R/engine" "$R/locks"
           ls "$R/bin"/uv* >/dev/null
