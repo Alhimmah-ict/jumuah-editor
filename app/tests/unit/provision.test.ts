@@ -56,6 +56,11 @@ function harness(opts: {
     calls.push(spec);
     if (opts.fail?.(spec)) return { code: 1, stdout: "", stderr: "boom" };
     if (spec.args[0] === "export") await writeFile(spec.args[spec.args.length - 1]!, "# reqs");
+    if (spec.args.includes("install-ffmpeg")) {
+      const dir = spec.args[spec.args.indexOf("--dir") + 1]!;
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, "paths.json"), "{}");
+    }
     if (spec.args[0] === "pip") await mkdir(spec.args[spec.args.indexOf("--target") + 1]!, { recursive: true });
     if (spec.cmd === uv && spec.args[0] === "python" && spec.args[1] === "find") {
       await mkdir(join(python, ".."), { recursive: true });
@@ -222,6 +227,7 @@ describe("provision", () => {
     let fetches = 0;
     const part = join(tmp, "Local App", "Jumuah Editor", "ffmpeg", "ffmpeg.zip");
     const wrap = (h: Harness) => {
+      expect(part.startsWith(h.ffmpegDir)).toBe(true);
       const base = h.deps.runner;
       h.deps.runner = async (s) => {
         if (s.args.includes("download")) {
@@ -348,13 +354,16 @@ describe("crash windows and resume validation", () => {
     await provision("1.0.0", h.deps);
     await provision("1.1.0", h.deps);
     h.hooks.failReaddir = () => true;
-    await expect(provision("1.2.0", h.deps)).rejects.toThrow(/readdir/);
+    const logs: string[] = [];
+    h.deps.log = (m) => logs.push(m);
+    expect((await provision("1.2.0", h.deps)).state).toBe("ready");
+    expect(logs.join()).toMatch(/prune failed/);
     expect((await readCur(h)).version).toBe("1.2.0");
     expect(await dirs(h)).toEqual(["engine-1.0.0", "engine-1.1.0", "engine-1.2.0"]);
     h.hooks.failReaddir = undefined;
     const before = h.calls.length;
     expect((await provision("1.2.0", h.deps)).state).toBe("ready");
-    expect(h.calls.length).toBe(before);
+    expect(h.calls.slice(before).map((c) => c.args.at(-1))).toEqual(["--selftest"]);
     expect(await dirs(h)).toEqual(["engine-1.1.0", "engine-1.2.0"]);
     expect((await readCur(h)).previous.version).toBe("1.1.0");
   });
@@ -394,11 +403,22 @@ describe("crash windows and resume validation", () => {
     await mkdir(join(h.python, ".."), { recursive: true });
     await writeFile(h.python, "");
     await mkdir(h.engineRoot, { recursive: true });
+    await mkdir(join(h.engineRoot, "engine-1.0.0"), { recursive: true });
+    const ok = join(h.engineRoot, "engine-1.0.0", "selftest.ok");
+    await writeFile(ok, "{}");
     await writeFile(
       join(h.engineRoot, "provision-1.0.0.json"),
       JSON.stringify({ done: ["preflight", "python", "hwprobe", "deps", "ffmpeg"], python: h.python, backend: "cpu" }),
     );
+    const base = h.deps.runner;
+    let okAtExport: boolean | null = null;
+    h.deps.runner = async (s) => {
+      if (s.args[0] === "export") okAtExport = await stat(ok).then(() => true, () => false);
+      return base(s);
+    };
     await provision("1.0.0", h.deps);
+    expect(okAtExport).toBe(false);
+    expect(h.calls.some((c) => c.args.includes("download"))).toBe(true);
     expect(h.calls.some((c) => c.args[0] === "python" && c.args[1] === "install")).toBe(false);
     expect(h.calls.some((c) => c.args[0] === "export")).toBe(true);
     expect(h.calls.some((c) => c.args[0] === "pip")).toBe(true);
@@ -432,12 +452,74 @@ describe("crash windows and resume validation", () => {
     expect(await dirs(h)).toEqual(["engine-1.0.0", "engine-1.2.0"]);
   });
 
-  it("never re-provisions over the rollback target", async () => {
+
+  it("corrupted current engine is repaired by re-provisioning the same version", async () => {
+    const h = harness();
+    await provision("1.0.0", h.deps);
+    await rm(join(h.engineRoot, "engine-1.0.0", "deps"), { recursive: true });
+    const before = h.calls.length;
+    expect((await provision("1.0.0", h.deps)).state).toBe("ready");
+    const later = h.calls.slice(before);
+    expect(later.some((c) => c.args[0] === "pip")).toBe(true);
+    expect(later.some((c) => c.args.includes("--selftest"))).toBe(true);
+    expect((await stat(join(h.engineRoot, "engine-1.0.0", "deps"))).isDirectory()).toBe(true);
+    const cur = await readCur(h);
+    expect(cur).toMatchObject({ version: "1.0.0", previous: null });
+  });
+
+  it("healthy current engine only re-runs the selftest", async () => {
+    const h = harness();
+    await provision("1.0.0", h.deps);
+    const before = h.calls.length;
+    await provision("1.0.0", h.deps);
+    expect(h.calls.slice(before).map((c) => c.args.slice(1))).toEqual([["jumuah_engine", "--selftest"]]);
+  });
+
+  it("failing selftest on current engine triggers a rebuild", async () => {
+    const h = harness();
+    await provision("1.0.0", h.deps);
+    let first = true;
+    const base = h.deps.runner;
+    h.deps.runner = async (s) => {
+      if (s.args.includes("--selftest") && first) {
+        first = false;
+        h.calls.push(s);
+        return { code: 1, stdout: "", stderr: "bad" };
+      }
+      return base(s);
+    };
+    const before = h.calls.length;
+    await provision("1.0.0", h.deps);
+    expect(h.calls.slice(before).some((c) => c.args[0] === "pip")).toBe(true);
+  });
+
+  it("after rollback, re-provisioning the former current flips back when healthy", async () => {
     const h = harness();
     await provision("1.0.0", h.deps);
     await provision("1.1.0", h.deps);
-    await expect(provision("1.0.0", h.deps)).rejects.toThrow(/rollback target/);
-    expect((await stat(join(h.engineRoot, "engine-1.0.0", "deps"))).isDirectory()).toBe(true);
+    await rollback(h.engineRoot, h.deps.fs, platform);
+    const before = h.calls.length;
+    const r = await provision("1.1.0", h.deps);
+    expect(r).toMatchObject({ state: "ready" });
+    expect(h.calls.slice(before).map((c) => c.args.at(-1))).toEqual(["--selftest"]);
+    const cur = await readCur(h);
+    expect(cur.version).toBe("1.1.0");
+    expect(cur.previous.version).toBe("1.0.0");
+  });
+
+  it("after rollback, re-provisioning a damaged former current rebuilds it", async () => {
+    const h = harness();
+    await provision("1.0.0", h.deps);
+    await provision("1.1.0", h.deps);
+    await rollback(h.engineRoot, h.deps.fs, platform);
+    await rm(join(h.engineRoot, "engine-1.1.0", "deps"), { recursive: true });
+    const before = h.calls.length;
+    await provision("1.1.0", h.deps);
+    expect(h.calls.slice(before).some((c) => c.args[0] === "pip")).toBe(true);
+    const cur = await readCur(h);
+    expect(cur.version).toBe("1.1.0");
+    expect(cur.previous.version).toBe("1.0.0");
+    expect(await dirs(h)).toEqual(["engine-1.0.0", "engine-1.1.0"]);
   });
 
   it("spawn env hygiene", async () => {

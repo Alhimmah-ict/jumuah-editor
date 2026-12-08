@@ -71,6 +71,8 @@ export interface ProvisionDeps {
   now: () => Date;
   progress: (p: { step: StepName; index: number; total: number }) => void;
   /** Task 12 supplies the real detector. Return blocked paths (or true) when the error is a policy block. */
+  /** Diagnostics sink (e.g. a failed best-effort prune). */
+  log?: (msg: string) => void;
   isPolicyBlock?: (err: unknown) => boolean | string[];
   /** macOS only (Task 11b). */
   resignTree?: (dir: string) => Promise<void>;
@@ -224,23 +226,12 @@ export async function provision(version: string, deps: ProvisionDeps): Promise<P
 
   await fs.mkdir(engineRoot, { recursive: true });
 
-  const currentNow = await readJson<CurrentJson>(fs, currentFile);
-  if (currentNow?.version === version) {
-    // Already live (e.g. a previous run crashed between the pointer rename and prune): just finish pruning.
-    await fs.rm(stateFile, { force: true });
-    await prune(fs, engineRoot, currentNow, platform);
-    return { state: "ready", backend: currentNow.backend, enginePath: currentNow.path };
-  }
-  if (currentNow?.previous?.version === version) {
-    throw new Error(`provision: ${version} is the rollback target and cannot be re-provisioned`);
-  }
-
   const verify: Record<StepName, (s: State) => Promise<boolean>> = {
     preflight: async () => true,
     python: async (s) => typeof s.python === "string" && (await exists(fs, s.python)),
     hwprobe: async (s) => typeof s.backend === "string" && s.backend.length > 0,
     deps: async () => (await exists(fs, depsDir)) && (await exists(fs, reqFile)),
-    ffmpeg: async () => exists(fs, paths.ffmpegDir),
+    ffmpeg: async () => exists(fs, p.join(paths.ffmpegDir, "paths.json")),
     resign: async () => true,
     selftest: async () => exists(fs, okFile),
     flip: async () => false,
@@ -256,12 +247,63 @@ export async function provision(version: string, deps: ProvisionDeps): Promise<P
     return out;
   };
 
-  let state: State | null = parseState(await readJson<unknown>(fs, stateFile));
+  const safePrune = async (cur: CurrentJson): Promise<void> => {
+    try {
+      await prune(fs, engineRoot, cur, platform);
+    } catch (e) {
+      deps.log?.(`prune failed (will retry next run): ${String(e)}`);
+    }
+  };
+
+  /** All recorded outputs of an installed engine exist and a fresh selftest passes. */
+  const healthy = async (ref: EngineRef): Promise<boolean> => {
+    const ok = await verifyAll({ done: [], python: ref.python, backend: ref.backend });
+    if (!ok) return false;
+    try {
+      const r = await deps.runner({
+        cmd: ref.python, args: ["-m", "jumuah_engine", "--selftest"], env: pyEnv, lowPriority: true,
+      });
+      return r.code === 0;
+    } catch {
+      return false;
+    }
+  };
+  const verifyAll = async (s: State): Promise<boolean> => {
+    for (const step of plan) {
+      if (step === "flip") continue;
+      if (!(await verify[step](s))) return false;
+    }
+    return true;
+  };
+
+  const currentNow = await readJson<CurrentJson>(fs, currentFile);
+  let forceRebuild = false;
+  if (currentNow && (currentNow.version === version || currentNow.previous?.version === version)) {
+    const isCurrent = currentNow.version === version;
+    const ref = isCurrent ? currentNow : currentNow.previous!;
+    const reason = blockReason(deps.now(), deps.obs());
+    if (reason) return { state: "deferred", reason };
+    if (await healthy(ref)) {
+      await fs.rm(stateFile, { force: true });
+      if (isCurrent) {
+        // Healthy and live (maybe a crash left stale dirs): just finish pruning.
+        await safePrune(currentNow);
+        return { state: "ready", backend: currentNow.backend, enginePath: currentNow.path };
+      }
+      // Healthy rollback target: flip back to it (undo-rollback).
+      const next = await rollback(engineRoot, fs, platform);
+      await safePrune(next);
+      return { state: "ready", backend: next.backend, enginePath: next.path };
+    }
+    forceRebuild = true; // damaged: rebuild; current.json stays valid until the flip
+  }
+
+  let state: State | null = forceRebuild ? null : parseState(await readJson<unknown>(fs, stateFile));
   if (state) {
     state.done = await validPrefix(state);
   } else {
     await fs.rm(stateFile, { force: true }); // corrupt or missing
-    const ok = parseOk(await readJson<unknown>(fs, okFile));
+    const ok = forceRebuild ? null : parseOk(await readJson<unknown>(fs, okFile));
     const cand: State | null = ok
       ? { done: plan.filter((x) => x !== "flip"), python: ok.python, backend: ok.backend }
       : null;
@@ -345,7 +387,7 @@ export async function provision(version: string, deps: ProvisionDeps): Promise<P
         previous: old ? (old.version === version ? old.previous : refOf(old)) : null,
       };
       await writeAtomic(fs, currentFile, next);
-      await prune(fs, engineRoot, next, platform);
+      await safePrune(next);
     },
   };
 
