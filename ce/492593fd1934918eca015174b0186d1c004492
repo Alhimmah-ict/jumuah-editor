@@ -1,0 +1,29 @@
+engine/src/jumuah_engine/obs.py
+  s_1dd5fd9a3d50c1::t_4bdd01ba24e6c6 72,116,185
+  s_1dd5fd9a3d50c1::t_6ddbd817a9b58d 1-71,73-115,117-184,186-187
+engine/tests/test_obs.py
+  s_1dd5fd9a3d50c1::t_d8e404a0809d34 1-9,11-210
+  s_1dd5fd9a3d50c1::t_4bdd01ba24e6c6 10
+engine/tests/fake_obs_server.py
+  s_1dd5fd9a3d50c1::t_4bdd01ba24e6c6 49
+  s_1dd5fd9a3d50c1::t_f2f3cff91aa084 1-48,50-116
+engine/src/jumuah_engine/methods.py
+  s_1dd5fd9a3d50c1::t_279ded05463c3f 180-242
+  s_1dd5fd9a3d50c1::t_87436a36507791 13,178
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ce492593fd1934918eca015174b0186d1c004492",
+  "prompts": {},
+  "sessions": {
+    "s_1dd5fd9a3d50c1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "958a9899-5cf1-47f1-8772-b3c6e08b3e38",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Dawah <ict@alhimmah.nl>"
+    }
+  }
+}
