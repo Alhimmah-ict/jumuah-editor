@@ -1,0 +1,34 @@
+app/src/main/setup/macos.ts
+  s_1dd5fd9a3d50c1::t_ad4e65a0b27caf 22,25,27-33,38,62-64
+engine/src/jumuah_engine/__main__.py
+  s_1dd5fd9a3d50c1::t_f55db07d846e8c 14-15
+app/tests/unit/macos.test.ts
+  s_1dd5fd9a3d50c1::t_f55db07d846e8c 19-22,25-26,69
+app/src/main/setup/controller.ts
+  s_1dd5fd9a3d50c1::t_f55db07d846e8c 61
+engine/tests/test_jobs.py
+  s_1dd5fd9a3d50c1::t_f3bc8bf013f4db 158
+app/src/main/setup/register.ts
+  s_1dd5fd9a3d50c1::t_f55db07d846e8c 33,58,62-68,77,81
+app/tests/unit/setupController.test.ts
+  s_1dd5fd9a3d50c1::t_f55db07d846e8c 57-67
+engine/tests/test_cli_download.py
+  s_1dd5fd9a3d50c1::t_f3bc8bf013f4db 130-134,137
+  s_1dd5fd9a3d50c1::t_0cb7a2e24d8567 129
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c2190f4b144538ae8130c45229b3a2e832525dae",
+  "prompts": {},
+  "sessions": {
+    "s_1dd5fd9a3d50c1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "958a9899-5cf1-47f1-8772-b3c6e08b3e38",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Dawah <ict@alhimmah.nl>"
+    }
+  }
+}
