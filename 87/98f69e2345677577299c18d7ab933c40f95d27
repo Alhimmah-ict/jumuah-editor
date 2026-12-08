@@ -1,0 +1,70 @@
+app/src/main/engine/lifecycle.ts
+  s_1dd5fd9a3d50c1::t_3eb36aecfac7a3 99
+  s_1dd5fd9a3d50c1::t_b0f22c9afd6169 55,57,59
+  s_1dd5fd9a3d50c1::t_c09ee51c585233 35-37,42
+  s_1dd5fd9a3d50c1::t_ab1f5683949137 117
+  s_1dd5fd9a3d50c1::t_38cb2b29002b48 121-129
+  s_1dd5fd9a3d50c1::t_36017bf88f589a 108,110-111
+  s_1dd5fd9a3d50c1::t_8ce856d564aef6 72-76,83
+engine/tests/test_obs.py
+  s_1dd5fd9a3d50c1::t_b0098c355b9025 102,112,123,126,244-259
+  s_1dd5fd9a3d50c1::t_d72ba5ba9c9e42 96-101,103-111,113-122,124-125,127-128
+app/src/main/obs/watch.ts
+  s_1dd5fd9a3d50c1::t_53e74ff9801e80 77
+  s_1dd5fd9a3d50c1::t_738de783267d95 132-148
+  s_1dd5fd9a3d50c1::t_a7c6caf127fce5 209-210
+  s_1dd5fd9a3d50c1::t_4bf6035464e5fe 171
+  s_1dd5fd9a3d50c1::t_402028bd3f18d4 94,96
+  s_1dd5fd9a3d50c1::t_2ce7011ba88148 121-122
+  s_1dd5fd9a3d50c1::t_499035a9c22e44 246-252
+  s_1dd5fd9a3d50c1::t_abb1abb0268766 102
+  s_1dd5fd9a3d50c1::t_4481a7b391d1ca 157
+  s_1dd5fd9a3d50c1::t_d2d95f76ac05d0 11
+app/tests/unit/obsWatch.test.ts
+  s_1dd5fd9a3d50c1::t_aba2d5f3cf5278 180,239-249
+  s_1dd5fd9a3d50c1::t_382c21daab0b22 139,141-164,168-179
+  s_1dd5fd9a3d50c1::t_1d19f5ff5af9e0 52-53
+  s_1dd5fd9a3d50c1::t_bc19cab1a8aa74 32-34
+engine/src/jumuah_engine/obs.py
+  s_1dd5fd9a3d50c1::t_8ef5c14fdb1592 16
+  s_1dd5fd9a3d50c1::t_f207633a5b4c89 203-205
+  s_1dd5fd9a3d50c1::t_6af16c5dfe4fd0 61-76
+app/tests/unit/lifecycle.test.ts
+  s_1dd5fd9a3d50c1::t_63dd8a73b69000 137-138,140
+  s_1dd5fd9a3d50c1::t_b31e9b6761964e 131-136,139,141-152
+  s_1dd5fd9a3d50c1::t_9461f31aa9c20a 42,44
+  s_1dd5fd9a3d50c1::t_87c652c46a8411 86-130
+  s_1dd5fd9a3d50c1::t_21101f10fc046e 18,21-24
+  s_1dd5fd9a3d50c1::t_6a691b6934b62f 31-34
+  s_1dd5fd9a3d50c1::t_dc3a8f1442dbdd 2
+  s_1dd5fd9a3d50c1::t_a4c083608ce6b4 6-11
+app/src/main/secrets.ts
+  s_1dd5fd9a3d50c1::t_f81c16b6302a74 13-14
+  s_1dd5fd9a3d50c1::t_ce3ba60ef8ed3b 74
+  s_1dd5fd9a3d50c1::t_27860cd83bf6fd 27,30-40
+  s_1dd5fd9a3d50c1::t_ae34bd2800b8df 54
+  s_1dd5fd9a3d50c1::t_dd3c0c804e30a8 41
+app/tests/unit/secrets.test.ts
+  s_1dd5fd9a3d50c1::t_03b2452e53faa2 41-74
+app/src/main/main.ts
+  s_1dd5fd9a3d50c1::t_9ae092921037e4 7
+  s_1dd5fd9a3d50c1::t_69b9939aa78373 84-85
+  s_1dd5fd9a3d50c1::t_9bc6a8734a2c09 177-179
+  s_1dd5fd9a3d50c1::t_eb09fcd00d31d9 185-189,191-195
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8798f69e2345677577299c18d7ab933c40f95d27",
+  "prompts": {},
+  "sessions": {
+    "s_1dd5fd9a3d50c1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "958a9899-5cf1-47f1-8772-b3c6e08b3e38",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Dawah <ict@alhimmah.nl>"
+    }
+  }
+}
