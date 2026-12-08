@@ -1,0 +1,34 @@
+app/src/renderer/index.html
+  s_1dd5fd9a3d50c1::t_36f73962235904 7
+app/src/main/main.ts
+  s_1dd5fd9a3d50c1::t_36f73962235904 6-7,18,22,27,108-111
+app/tests/e2e/launch.spec.ts
+  s_1dd5fd9a3d50c1::t_06c166ee699435 93-103
+  s_1dd5fd9a3d50c1::t_ea24bbf4456217 104
+app/src/main/media/protocol.ts
+  s_1dd5fd9a3d50c1::t_c63bde077fbc96 3,50-51,70-71,73,80,106-112,115-119,122,131-134,141-146
+app/src/main/media/register.ts
+  s_1dd5fd9a3d50c1::t_c63bde077fbc96 4,22
+app/tests/unit/protocol.test.ts
+  s_1dd5fd9a3d50c1::t_c63bde077fbc96 128-129
+  s_1dd5fd9a3d50c1::t_06c166ee699435 57-59,169-178
+  s_1dd5fd9a3d50c1::t_3b61ef8660a88d 179
+app/src/main/settings.ts
+  s_1dd5fd9a3d50c1::t_c63bde077fbc96 1,13-28,40-50,63-64,68-79
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d8116b340eafdc28e795757f91a0b74910bdf5bb",
+  "prompts": {},
+  "sessions": {
+    "s_1dd5fd9a3d50c1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "958a9899-5cf1-47f1-8772-b3c6e08b3e38",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Dawah <ict@alhimmah.nl>"
+    }
+  }
+}
