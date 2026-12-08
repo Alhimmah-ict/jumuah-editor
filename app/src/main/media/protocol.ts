@@ -66,7 +66,8 @@ function parseRange(value: string | null, size: number): Range {
   return { start, end };
 }
 
-async function insideRoots(file: string, roots: string[]): Promise<boolean> {
+/** `file` must already be realpath'ed; roots are realpath'ed here. Shared with the OBS import guard. */
+export async function insideRoots(file: string, roots: string[]): Promise<boolean> {
   const ci = process.platform === "win32";
   const norm = (x: string) => (ci ? x.toLowerCase() : x);
   for (const r of roots) {

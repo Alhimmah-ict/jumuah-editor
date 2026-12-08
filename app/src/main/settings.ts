@@ -8,12 +8,15 @@ const SettingsSchema = z.object({
   libraryRoot: z.string().min(1),
   obsFolders: z.array(z.string().min(1)),
   obsConfigured: z.boolean(),
+  /** Not secret (the password lives in secrets.bin). */
+  obsHost: z.string().min(1),
+  obsPort: z.number().int().min(1).max(65535),
 });
 export type Settings = z.infer<typeof SettingsSchema>;
 const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 /** Windows AV/indexers can briefly lock the target: retry EPERM/EBUSY. */
-function renameWithRetry(from: string, to: string): void {
+export function renameWithRetry(from: string, to: string): void {
   for (let attempt = 1; ; attempt++) {
     try {
       renameSync(from, to);
@@ -29,7 +32,7 @@ function renameWithRetry(from: string, to: string): void {
 export const SettingsPatchSchema = SettingsSchema.partial();
 
 function defaults(paths = appPaths(process.platform as Platform, process.env, homedir())): Settings {
-  return { libraryRoot: paths.libraryDefault, obsFolders: [], obsConfigured: false };
+  return { libraryRoot: paths.libraryDefault, obsFolders: [], obsConfigured: false, obsHost: "localhost", obsPort: 4455 };
 }
 
 function settingsFile(appData?: string): string {

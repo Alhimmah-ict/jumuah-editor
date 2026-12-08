@@ -1,10 +1,19 @@
 import { app, BrowserWindow, ipcMain, net, protocol, session, type IpcMainInvokeEvent } from "electron";
+import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
-import { installIpc, registerChannel } from "./ipc/handlers";
+import { EngineLifecycle, type EngineLike } from "./engine/lifecycle";
+import { EngineSupervisor } from "./engine/supervisor";
+import { emitEvent, installIpc, registerChannel, type AllowedEvent } from "./ipc/handlers";
 import { MEDIA_SCHEME, MEDIA_SCHEME_PRIVILEGES } from "./media/protocol";
 import { registerMedia, registerMediaIpc } from "./media/register";
+import { registerObsIpc } from "./obs/register";
+import { ObsWatch } from "./obs/watch";
+import { appPaths, type Platform } from "./paths";
+import { getSecret, setSecret } from "./secrets";
+import { getSettings, updateSettings } from "./settings";
 import { registerSetup } from "./setup/register";
 
 const APP_SCHEME = "app";
@@ -22,9 +31,65 @@ protocol.registerSchemesAsPrivileged([
   { scheme: MEDIA_SCHEME, privileges: { ...MEDIA_SCHEME_PRIVILEGES } },
 ]);
 
+function sendEvent(event: AllowedEvent, payload: unknown): void {
+  const wc = mainWindow?.webContents;
+  if (!wc || wc.isDestroyed()) return;
+  try {
+    emitEvent(wc, event, payload);
+  } catch (e) {
+    console.warn(`[main] could not send ${event}: ${String(e)}`);
+  }
+}
+
+const platform = process.platform as Platform;
+const paths = appPaths(platform, process.env, homedir());
+const resourcesPath = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), "..");
+
+const obsWatch: ObsWatch = new ObsWatch({
+  call: (m, p, s) => lifecycle.call(m, p, s),
+  getSettings: () => getSettings(),
+  updateSettings: (patch) => updateSettings(patch),
+  getSecret,
+  setSecret,
+  emit: (s) => sendEvent("obs.status", s),
+  log: (m) => console.warn(`[obs] ${m}`),
+});
+
+const lifecycle: EngineLifecycle = new EngineLifecycle({
+  readCurrent: async () => {
+    try {
+      const j = JSON.parse(await readFile(path.join(paths.engineRoot, "current.json"), "utf8")) as { path?: unknown; python?: unknown };
+      return typeof j.path === "string" && typeof j.python === "string" ? { path: j.path, python: j.python } : null;
+    } catch {
+      return null;
+    }
+  },
+  createSupervisor: (opts) => new EngineSupervisor(opts) as unknown as EngineLike,
+  appData: paths.appData,
+  engineSrcDir: path.join(resourcesPath, "engine", "src"),
+  getLibraryRoot: () => getSettings().libraryRoot,
+  onNotification: (method, params) => {
+    if (method === "job.progress") sendEvent("job.progress", params);
+    else if (method.startsWith("obs.")) obsWatch.handleNotification(method, params);
+  },
+  onStarted: () => void obsWatch.pollNow(),
+  log: (m) => console.warn(`[engine] ${m}`),
+});
+
 registerChannel("app.version", z.undefined(), () => app.getVersion());
-registerSetup({ getWindow: () => mainWindow });
+registerSetup({
+  getWindow: () => mainWindow,
+  obsStatus: () => obsWatch.getStatus(),
+  beforeSwap: () => lifecycle.beforeSwap(),
+  onState: (s) => {
+    // Once setup has settled, make sure the engine runs (a no-op if it already runs the current engine;
+    // restarts it after an aborted swap).
+    if (s.phase === "running" || s.phase === "idle") return;
+    lifecycle.sync().catch((e: unknown) => console.warn(`[engine] start failed: ${String(e)}`));
+  },
+});
 registerMediaIpc();
+registerObsIpc({ watch: obsWatch, call: (m, p) => lifecycle.call(m, p), getWindow: () => mainWindow });
 
 function isOwnOrigin(url: string): boolean {
   try {
@@ -105,16 +170,23 @@ function createWindow(): void {
 
 void app.whenReady().then(() => {
   serveRenderer();
-  // TODO(Stage 1 supervisor wiring): replace with supervisor.client.call; until then jmedia:// answers 404.
-  void registerMedia(async () => {
-    throw new Error("engine not running");
-  });
+  void registerMedia((m, p) => lifecycle.call(m, p));
   applySessionHardening();
   installIpc(ipcMain, isTrustedSender);
   createWindow();
+  // An already provisioned engine starts right away; first-run setup starts it when it finishes.
+  void lifecycle
+    .sync()
+    .catch((e: unknown) => console.warn(`[engine] start failed: ${String(e)}`))
+    .finally(() => void obsWatch.start());
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+});
+
+app.on("before-quit", () => {
+  obsWatch.stop();
+  void lifecycle.stop();
 });
 
 app.on("window-all-closed", () => {

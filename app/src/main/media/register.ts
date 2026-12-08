@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { registerChannel } from "../ipc/handlers";
 import { mediaRootsCached } from "../settings";
-import { MEDIA_SCHEME, registerMediaProtocol } from "./protocol";
+import { MEDIA_SCHEME, registerMediaProtocol, type ResolveFn } from "./protocol";
 
 const Hex32 = z.string().regex(/^[0-9a-f]{32}$/);
 
@@ -14,10 +14,15 @@ export function registerMediaIpc(): void {
   );
 }
 
-/** `call` is the engine RPC (supervisor.client.call). Any engine error maps to 404 in the handler. */
-export function registerMedia(call: EngineCall): Promise<void> {
-  return registerMediaProtocol(async (projectId, artifactId) => {
+/** Resolves opaque IDs through the engine (`artifacts.resolve`). Any engine error maps to 404 in the handler. */
+export function artifactResolver(call: EngineCall): ResolveFn {
+  return async (projectId, artifactId) => {
     const r = (await call("artifacts.resolve", { project_id: projectId, artifact_id: artifactId })) as { path?: unknown };
     return typeof r?.path === "string" ? r.path : null;
-  }, mediaRootsCached);
+  };
+}
+
+/** `call` is the engine RPC (EngineLifecycle.call). */
+export function registerMedia(call: EngineCall): Promise<void> {
+  return registerMediaProtocol(artifactResolver(call), mediaRootsCached);
 }

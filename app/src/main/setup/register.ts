@@ -8,7 +8,7 @@ import type { ObsStatus } from "../guard/schedule";
 import { emitEvent, registerChannel } from "../ipc/handlers";
 import { appPaths, type Platform } from "../paths";
 import { askItPaths, isPolicyBlock } from "./policyBlock";
-import { SetupController } from "./controller";
+import { SetupController, type SetupState } from "./controller";
 import { resignTree } from "./macos";
 import { preflight } from "./preflight";
 import { defaultPreflightDeps } from "./preflightDeps";
@@ -33,6 +33,10 @@ function plannedBytes(lockFile: string, platform: Platform): number {
 export interface SetupWiring {
   getWindow: () => { webContents: { send(channel: string, ...args: unknown[]): void; isDestroyed?(): boolean } } | null;
   obsStatus?: () => ObsStatus;
+  /** Stops the engine just before the engine directory is swapped. */
+  beforeSwap?: () => Promise<void>;
+  /** Every setup state change (main uses it to (re)start the engine when setup ends). */
+  onState?: (state: SetupState) => void;
 }
 
 export function registerSetup(w: SetupWiring): SetupController {
@@ -60,10 +64,15 @@ export function registerSetup(w: SetupWiring): SetupController {
         progress: onProgress,
         isPolicyBlock: (input) => isPolicyBlock(input, platform) && askItPaths(paths, installDir, platform),
         log: (m) => console.warn(`[setup] ${m}`),
-        // TODO(Stage 1 supervisor wiring): pass beforeSwap that stops EngineSupervisor
+        beforeSwap: w.beforeSwap,
         resignTree: platform === "darwin" ? (dir) => resignTree(dir) : undefined,
       }),
     (state) => {
+      try {
+        w.onState?.(state);
+      } catch (e) {
+        console.warn(`[setup] state hook failed: ${String(e)}`);
+      }
       try {
         const win = w.getWindow();
         if (!win || (win.webContents.isDestroyed?.() ?? false)) return;
