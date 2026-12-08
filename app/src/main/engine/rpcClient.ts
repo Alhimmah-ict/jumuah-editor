@@ -22,6 +22,13 @@ export class EngineExited extends Error {
 type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void };
 export type NotificationHandler = (method: string, params: unknown) => void;
 
+export interface RpcClientOptions {
+  /** Longest accepted line in UTF-16 units; default 64 MB. A longer line closes the client. */
+  maxLineLength?: number;
+  /** Receives stdout lines that are not JSON (not protocol frames). */
+  onNonJson?: (line: string) => void;
+}
+
 /** JSON-RPC 2.0 client over line-delimited UTF-8 JSON (one object per line). */
 export class RpcClient {
   private nextId = 1;
@@ -29,19 +36,29 @@ export class RpcClient {
   private readonly handlers = new Set<NotificationHandler>();
   private closed = false;
 
+  private readonly onNonJson?: (line: string) => void;
+
   constructor(
     private readonly stdin: Writable,
     stdout: Readable,
+    opts: RpcClientOptions = {},
   ) {
+    const maxLine = opts.maxLineLength ?? 64 * 1024 * 1024;
+    this.onNonJson = opts.onNonJson;
     const decoder = new StringDecoder("utf8");
     let buf = "";
     stdout.on("data", (chunk: Buffer | string) => {
+      if (this.closed) return;
       buf += typeof chunk === "string" ? chunk : decoder.write(chunk);
       let nl: number;
       while ((nl = buf.indexOf("\n")) >= 0) {
         const line = buf.slice(0, nl).trim();
         buf = buf.slice(nl + 1);
         if (line) this.onLine(line);
+      }
+      if (buf.length > maxLine) {
+        buf = "";
+        this.close(new EngineExited("engine line exceeded maximum length"));
       }
     });
     stdout.on("close", () => this.close(new EngineExited("engine stdout closed")));
@@ -60,6 +77,7 @@ export class RpcClient {
     try {
       msg = JSON.parse(line);
     } catch {
+      this.onNonJson?.(line);
       return; // not a protocol frame
     }
     if (typeof msg.method === "string" && msg.id === undefined) {

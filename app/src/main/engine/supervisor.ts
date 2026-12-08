@@ -22,13 +22,17 @@ export interface SupervisorOptions {
   maxRestarts?: number;
   /** Default 10 minutes. */
   windowMs?: number;
+  /** Time allowed for the initial `jobs.resume_all` after a (re)start. Default 30 s. */
+  startupTimeoutMs?: number;
+  /** Engine stderr and non-protocol stdout lines, plus supervisor diagnostics. */
   onStderr?: (text: string) => void;
 }
 
 /**
  * Runs the engine as a child process, restarts it after a crash (backoff, rate limited)
  * and calls `jobs.resume_all` after every (re)start.
- * Events: `crashed` (code, signal), `restarted`, `failed`.
+ * Events: `crashed` (code, signal), `restarted`, `failed`, `resume-failed` (error).
+ * A spawn failure (e.g. missing interpreter) takes the same crash/restart/failed path.
  */
 export class EngineSupervisor extends EventEmitter {
   private child: ChildProcess | null = null;
@@ -41,12 +45,14 @@ export class EngineSupervisor extends EventEmitter {
   private readonly backoff: number[];
   private readonly maxRestarts: number;
   private readonly windowMs: number;
+  private readonly startupTimeoutMs: number;
 
   constructor(private readonly opts: SupervisorOptions) {
     super();
     this.backoff = opts.backoffMs ?? [1000, 2000, 5000];
     this.maxRestarts = opts.maxRestarts ?? 5;
     this.windowMs = opts.windowMs ?? 10 * 60 * 1000;
+    this.startupTimeoutMs = opts.startupTimeoutMs ?? 30_000;
   }
 
   get client(): RpcClient {
@@ -63,10 +69,11 @@ export class EngineSupervisor extends EventEmitter {
   async start(): Promise<void> {
     this.stopping = false;
     this.failed = false;
+    this.crashTimes = [];
     await this.spawnEngine();
   }
 
-  private async spawnEngine(): Promise<void> {
+  private async spawnEngine(): Promise<ChildProcess> {
     const o = this.opts;
     const child = spawn(o.pythonPath, o.args ?? ["-m", "jumuah_engine", "serve"], {
       cwd: o.cwd,
@@ -82,19 +89,51 @@ export class EngineSupervisor extends EventEmitter {
         PYTHONUNBUFFERED: "1",
       },
     });
-    const rpc = new RpcClient(child.stdin!, child.stdout!);
+    const rpc = new RpcClient(child.stdin!, child.stdout!, {
+      onNonJson: (line) => o.onStderr?.(line + "\n"),
+    });
     rpc.onNotification((m, p) => this.handlers.forEach((h) => h(m, p)));
     child.stderr!.on("data", (d: Buffer) => o.onStderr?.(d.toString("utf8")));
-    child.on("error", () => rpc.close(new EngineExited("engine failed to spawn")));
-    child.on("exit", (code, signal) => {
-      rpc.close(new EngineExited(`engine exited (code ${code}, signal ${signal})`));
+    this.child = child;
+    this.rpc = rpc;
+
+    let dead = false; // `error` (spawn failure) and `exit` must not both trigger the crash path
+    const died = (code: number | null, signal: NodeJS.Signals | null) => {
+      if (dead) return;
+      dead = true;
       if (this.child !== child) return;
       this.child = null;
       if (!this.stopping) this.onCrash(code, signal);
+    };
+    child.on("error", () => {
+      if (child.pid === undefined) {
+        rpc.close(new EngineExited("engine failed to spawn"));
+        died(null, null);
+      }
     });
-    this.child = child;
-    this.rpc = rpc;
-    await rpc.call("jobs.resume_all").catch(() => undefined); // a crash here is handled by `exit`
+    child.on("exit", (code, signal) => died(code, signal));
+    child.on("close", () => rpc.close(new EngineExited("engine stdio closed")));
+
+    await this.resume(rpc);
+    return child;
+  }
+
+  private async resume(rpc: RpcClient): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        rpc.call("jobs.resume_all"),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("jobs.resume_all timed out")), this.startupTimeoutMs);
+        }),
+      ]);
+    } catch (e) {
+      if (e instanceof EngineExited) return; // the exit/error handler deals with it
+      this.opts.onStderr?.(`jobs.resume_all failed: ${(e as Error).message}\n`);
+      this.emit("resume-failed", e);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private onCrash(code: number | null, signal: NodeJS.Signals | null): void {
@@ -111,7 +150,17 @@ export class EngineSupervisor extends EventEmitter {
     this.timer = setTimeout(() => {
       this.timer = null;
       if (this.stopping) return;
-      void this.spawnEngine().then(() => this.emit("restarted"));
+      this.spawnEngine().then(
+        (child) => {
+          if (!this.stopping && this.child === child) this.emit("restarted");
+        },
+        (e: unknown) => {
+          // spawn threw synchronously (bad args/cwd): same path as a crash
+          this.opts.onStderr?.(`engine restart failed: ${(e as Error).message}\n`);
+          this.child = null;
+          if (!this.stopping) this.onCrash(null, null);
+        },
+      );
     }, delay);
   }
 

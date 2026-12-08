@@ -1,8 +1,9 @@
 import { mkdtempSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { RpcError } from "../../src/main/engine/rpcClient";
+import { PassThrough } from "node:stream";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { EngineExited, RpcClient, RpcError } from "../../src/main/engine/rpcClient";
 import { EngineSupervisor } from "../../src/main/engine/supervisor";
 
 const FAKE = resolve(__dirname, "../fixtures/fake-engine.js");
@@ -71,12 +72,12 @@ describe("EngineSupervisor", () => {
 
   it("failed after 5 crashes in 10 min", async () => {
     const { s } = make({ FAKE_EXIT_NOW: "1" });
-    let restarts = 0;
-    s.on("restarted", () => restarts++);
+    let crashes = 0;
+    s.on("crashed", () => crashes++);
     const failed = once(s, "failed");
     await s.start();
     await failed;
-    expect(restarts).toBe(5);
+    expect(crashes).toBe(6); // the original run plus 5 restarts, then give up
   });
 
   it("secrets never in env or argv", async () => {
@@ -98,5 +99,107 @@ describe("EngineSupervisor", () => {
     await s.start();
     const r = (await s.client.call("inspect")) as { env: Record<string, string> };
     expect(r.env.PYTHONPATH).toContain("/deps one");
+  });
+
+  it("spawn failure (missing python) goes through crashed then failed", async () => {
+    const { s } = make({}, { pythonPath: join(tmpdir(), "no-such-python-binary") });
+    let crashes = 0;
+    s.on("crashed", () => crashes++);
+    const failed = once(s, "failed");
+    await s.start();
+    await failed;
+    expect(crashes).toBe(6);
+    expect(s.hasFailed).toBe(true);
+  });
+
+  it("a resume_all error emits resume-failed and reaches onStderr", async () => {
+    const err: string[] = [];
+    const { s } = make({ FAKE_RESUME_ERROR: "1" }, { onStderr: (t: string) => err.push(t) });
+    const ev = once(s, "resume-failed");
+    await s.start();
+    expect(((await ev) as Error).message).toBe("resume broke");
+    expect(err.join("")).toContain("resume broke");
+    expect(await s.client.call("echo")).toEqual({ echo: null }); // engine stays up
+  });
+
+  it("forwards non-JSON stdout lines to onStderr", async () => {
+    const err: string[] = [];
+    const { s } = make({ FAKE_NONJSON: "1" }, { onStderr: (t: string) => err.push(t) });
+    await s.start();
+    await s.client.call("echo");
+    expect(err.join("")).toContain("hello not json");
+  });
+
+  it("stop() does not restart, including during backoff", async () => {
+    const { s, lines } = make({}, { backoffMs: [100] });
+    await s.start();
+    await s.stop();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(lines().filter((l) => l === "START")).toHaveLength(1);
+
+    const b = make({}, { backoffMs: [100] });
+    await b.s.start();
+    const crashed = once(b.s, "crashed");
+    b.s.client.notify("crash");
+    await crashed;
+    await b.s.stop(); // while the restart timer is pending
+    await new Promise((r) => setTimeout(r, 250));
+    expect(b.lines().filter((l) => l === "START")).toHaveLength(1);
+  });
+
+  it("uses the default 1s, 2s, 5s, 5s, 5s backoff schedule", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const s = new EngineSupervisor({
+        pythonPath: join(tmpdir(), "no-such-python-binary"),
+        engineSrcDir: tmpdir(),
+        cwd: tmpdir(),
+      });
+      sups.push(s);
+      let crashes = 0;
+      s.on("crashed", () => crashes++);
+      let next = once(s, "crashed");
+      await s.start();
+      await next;
+      for (const [i, delay] of [1000, 2000, 5000, 5000, 5000].entries()) {
+        expect(crashes).toBe(i + 1);
+        await vi.advanceTimersByTimeAsync(delay - 1);
+        expect(crashes).toBe(i + 1); // not yet
+        next = once(s, "crashed");
+        await vi.advanceTimersByTimeAsync(1);
+        await next;
+      }
+      expect(crashes).toBe(6);
+      expect(s.hasFailed).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("RpcClient framing", () => {
+  it("handles lines split across chunks and multibyte characters split mid-sequence", async () => {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const c = new RpcClient(stdin, stdout);
+    const p = c.call("x");
+    const frame = Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "héllo ✓" }) + "\n", "utf8");
+    const cut = frame.indexOf(0xc3) + 1; // between the two bytes of "é"
+    stdout.write(frame.subarray(0, cut));
+    stdout.write(frame.subarray(cut, cut + 5));
+    stdout.write(frame.subarray(cut + 5));
+    expect(await p).toBe("héllo ✓");
+  });
+
+  it("closes with an error when a line exceeds the cap", async () => {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const c = new RpcClient(stdin, stdout, { maxLineLength: 100 });
+    const p = c.call("x").catch((e: Error) => e);
+    stdout.write("a".repeat(500));
+    const e = (await p) as Error;
+    expect(e).toBeInstanceOf(EngineExited);
+    expect(e.message).toContain("maximum length");
+    await expect(c.call("y")).rejects.toBeInstanceOf(EngineExited);
   });
 });
