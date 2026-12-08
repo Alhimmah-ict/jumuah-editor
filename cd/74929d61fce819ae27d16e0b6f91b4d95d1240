@@ -1,0 +1,26 @@
+app/src/main/media/register.ts
+  s_1dd5fd9a3d50c1::t_fd5e6fe599a895 1-28
+app/src/main/settings.ts
+  s_1dd5fd9a3d50c1::t_5ce8c534126a68 1-43
+app/src/main/media/protocol.ts
+  s_1dd5fd9a3d50c1::t_5ce8c534126a68 1-135
+app/tests/unit/protocol.test.ts
+  s_1dd5fd9a3d50c1::t_e6f5cf7c996a1b 1-145
+  s_1dd5fd9a3d50c1::t_fd5e6fe599a895 146-163
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "cd74929d61fce819ae27d16e0b6f91b4d95d1240",
+  "prompts": {},
+  "sessions": {
+    "s_1dd5fd9a3d50c1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "958a9899-5cf1-47f1-8772-b3c6e08b3e38",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Dawah <ict@alhimmah.nl>"
+    }
+  }
+}
