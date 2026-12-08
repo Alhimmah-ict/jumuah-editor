@@ -1,0 +1,340 @@
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { appPaths, type Platform } from "../../src/main/paths";
+import {
+  createSpawnRunner,
+  lowPriorityCommand,
+  provision,
+  resolveUv,
+  rollback,
+  type ProvisionDeps,
+  type RunResult,
+  type RunSpec,
+} from "../../src/main/setup/provision";
+
+const platform = process.platform as Platform;
+const OK_OBS = { configured: true, connected: true, streaming: false, recording: false };
+// A Wednesday, outside the Friday window.
+const NOW = new Date("2026-12-09T10:00:00Z");
+
+let tmp: string;
+beforeEach(async () => {
+  tmp = await mkdtemp(join(tmpdir(), "jum ed "));
+});
+afterEach(async () => {
+  await rm(tmp, { recursive: true, force: true });
+});
+
+interface Harness {
+  deps: ProvisionDeps;
+  calls: RunSpec[];
+  renames: Array<[string, string]>;
+  engineRoot: string;
+  ffmpegDir: string;
+  resources: string;
+  python: string;
+}
+
+function harness(opts: {
+  backend?: string;
+  fail?: (s: RunSpec) => boolean;
+  obs?: () => typeof OK_OBS;
+  isPolicyBlock?: ProvisionDeps["isPolicyBlock"];
+  version?: string;
+} = {}): Harness {
+  const paths = appPaths(platform, { LOCALAPPDATA: join(tmp, "Local App") }, join(tmp, "home dir"));
+  const resources = join(tmp, "res ources");
+  const uv = join(resources, "bin", "uv");
+  const python = join(paths.pythonDir, "cpython 3.12", "python.exe");
+  const calls: RunSpec[] = [];
+  const renames: Array<[string, string]> = [];
+  const runner = async (spec: RunSpec): Promise<RunResult> => {
+    calls.push(spec);
+    if (opts.fail?.(spec)) return { code: 1, stdout: "", stderr: "boom" };
+    if (spec.cmd === uv && spec.args[0] === "python" && spec.args[1] === "find") {
+      return { code: 0, stdout: `${python}\n`, stderr: "" };
+    }
+    if (spec.args.some((a) => a.endsWith("hwprobe.py"))) {
+      return { code: 0, stdout: JSON.stringify({ backend: opts.backend ?? "cpu" }), stderr: "" };
+    }
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  const deps: ProvisionDeps = {
+    platform,
+    paths,
+    resourcesPath: resources,
+    uv,
+    runner,
+    fs: {
+      readFile,
+      writeFile,
+      mkdir,
+      readdir,
+      rm,
+      stat,
+      rename: async (a, b) => {
+        renames.push([String(a), String(b)]);
+        await rename(a, b);
+      },
+    },
+    preflight: async () => ({ ok: true, problems: [] }),
+    obs: opts.obs ?? (() => OK_OBS),
+    now: () => NOW,
+    progress: () => {},
+    isPolicyBlock: opts.isPolicyBlock,
+  };
+  return { deps, calls, renames, engineRoot: paths.engineRoot, ffmpegDir: paths.ffmpegDir, resources, python };
+}
+
+const STEP5 = (c: RunSpec): boolean => c.args.includes("jumuah_engine");
+
+describe("provision", () => {
+  it("steps in order with exact flags and env", async () => {
+    const h = harness();
+    const r = await provision("1.0.0", h.deps);
+    expect(r.state).toBe("ready");
+    const engineDir = join(h.engineRoot, "engine-1.0.0");
+    const [find, install, probe, exp, pip, download, installFfmpeg, selftest] = [
+      h.calls.find((c) => c.args[0] === "python" && c.args[1] === "find")!,
+      h.calls.find((c) => c.args[0] === "python" && c.args[1] === "install")!,
+      h.calls.find((c) => c.args.some((a) => a.endsWith("hwprobe.py")))!,
+      h.calls.find((c) => c.args[0] === "export")!,
+      h.calls.find((c) => c.args[0] === "pip")!,
+      h.calls.find((c) => c.args.includes("download"))!,
+      h.calls.find((c) => c.args.includes("install-ffmpeg"))!,
+      h.calls.find((c) => c.args.includes("--selftest"))!,
+    ];
+    expect(h.calls.indexOf(install)).toBeLessThan(h.calls.indexOf(probe));
+    expect(h.calls.indexOf(probe)).toBeLessThan(h.calls.indexOf(exp));
+    expect(h.calls.indexOf(exp)).toBeLessThan(h.calls.indexOf(pip));
+    expect(h.calls.indexOf(pip)).toBeLessThan(h.calls.indexOf(download));
+    expect(h.calls.indexOf(download)).toBeLessThan(h.calls.indexOf(installFfmpeg));
+    expect(h.calls.indexOf(installFfmpeg)).toBeLessThan(h.calls.indexOf(selftest));
+    expect(find.args.slice(0, 2)).toEqual(["python", "find"]);
+
+    expect(install.cmd).toBe(h.deps.uv);
+    expect(install.args).toEqual([
+      "python", "install", "3.12", "--no-bin", "--python-preference", "only-managed", "--native-tls",
+    ]);
+    expect(install.env.UV_PYTHON_INSTALL_DIR).toBe(h.deps.paths.pythonDir);
+    expect(install.env.UV_CACHE_DIR).toBe(h.deps.paths.uvCache);
+    expect(install.env.PYTHONUTF8).toBe("1");
+
+    expect(probe.cmd).toBe(h.python);
+    expect(probe.args).toEqual([join(h.resources, "engine", "src", "jumuah_engine", "hwprobe.py")]);
+
+    expect(exp.args).toEqual([
+      "export", "--frozen", "--no-emit-project", "--extra", "cpu",
+      "--project", join(h.resources, "engine"), "-o", join(engineDir, "requirements.txt"),
+    ]);
+    expect(pip.args).toEqual([
+      "pip", "install", "--target", join(engineDir, "deps"), "--python", h.python,
+      "--require-hashes", "-r", join(engineDir, "requirements.txt"), "--native-tls",
+    ]);
+    expect(h.calls.some((c) => c.args.includes("venv") || c.args.includes("sync"))).toBe(false);
+
+    const pyPath = `${join(h.resources, "engine", "src")}${delimiter}${join(engineDir, "deps")}`;
+    for (const c of [download, installFfmpeg, selftest]) {
+      expect(c.cmd).toBe(h.python);
+      expect(c.env.PYTHONPATH).toBe(pyPath);
+      expect(c.env.PYTHONIOENCODING).toBe("utf-8");
+      expect(c.env.PYTHONUNBUFFERED).toBe("1");
+    }
+    expect(download.args.slice(0, 4)).toEqual(["-m", "jumuah_engine", "download", "--lock"]);
+    expect(download.args[4]).toBe(join(h.resources, "locks", "ffmpeg.lock.json"));
+    expect(selftest.args).toEqual(["-m", "jumuah_engine", "--selftest"]);
+    expect(h.calls.every((c) => c.lowPriority)).toBe(true);
+
+    const cur = JSON.parse(await readFile(join(h.engineRoot, "current.json"), "utf8"));
+    expect(cur).toEqual({
+      version: "1.0.0", path: engineDir, backend: "cpu", python: h.python, previous: null,
+    });
+  });
+
+  it("probe backend used in --extra", async () => {
+    const h = harness({ backend: "cuda" });
+    const r = await provision("1.0.0", h.deps);
+    expect(r).toMatchObject({ state: "ready", backend: "cuda" });
+    const exp = h.calls.find((c) => c.args[0] === "export")!;
+    expect(exp.args[exp.args.indexOf("--extra") + 1]).toBe("cuda");
+  });
+
+  it("selftest failure keeps previous current.json", async () => {
+    const h = harness();
+    await provision("1.0.0", h.deps);
+    const file = join(h.engineRoot, "current.json");
+    const before = await readFile(file, "utf8");
+    const h2 = harness({ fail: (s) => s.args.includes("--selftest") });
+    await expect(provision("1.1.0", h2.deps)).rejects.toThrow(/selftest/);
+    expect(await readFile(file, "utf8")).toBe(before);
+  });
+
+  it("current.json written via temp+rename", async () => {
+    const h = harness();
+    await provision("1.0.0", h.deps);
+    const target = join(h.engineRoot, "current.json");
+    const r = h.renames.find(([, to]) => to === target);
+    expect(r).toBeDefined();
+    expect(r![0]).not.toBe(target);
+    expect(r![0].startsWith(h.engineRoot)).toBe(true);
+    await expect(stat(r![0])).rejects.toThrow();
+  });
+
+  it("flips with previous recorded and prunes to current+previous", async () => {
+    const h = harness();
+    for (const v of ["1.0.0", "1.1.0", "1.2.0"]) await provision(v, h.deps);
+    const cur = JSON.parse(await readFile(join(h.engineRoot, "current.json"), "utf8"));
+    expect(cur.version).toBe("1.2.0");
+    expect(cur.previous.version).toBe("1.1.0");
+    expect(cur.previous.previous).toBeUndefined();
+    const dirs = (await readdir(h.engineRoot)).filter((d) => d.startsWith("engine-")).sort();
+    expect(dirs).toEqual(["engine-1.1.0", "engine-1.2.0"]);
+  });
+
+  it("stale engine dir from failed run removed on retry", async () => {
+    const h = harness({ fail: (s) => s.args.includes("--selftest") });
+    await expect(provision("1.0.0", h.deps)).rejects.toThrow();
+    const marker = join(h.engineRoot, "engine-1.0.0", "deps", "stale.txt");
+    await mkdir(join(h.engineRoot, "engine-1.0.0", "deps"), { recursive: true });
+    await writeFile(marker, "x");
+    const h2 = harness();
+    await provision("1.0.0", h2.deps);
+    await expect(stat(marker)).rejects.toThrow();
+    expect((await stat(join(h.engineRoot, "current.json"))).isFile()).toBe(true);
+  });
+
+  it("retry reuses finished downloads", async () => {
+    const h = harness({ fail: (s) => s.args.includes("--selftest") });
+    await mkdir(h.ffmpegDir, { recursive: true });
+    const part = join(h.ffmpegDir, "ffmpeg.zip");
+    await writeFile(part, "done");
+    await expect(provision("1.0.0", h.deps)).rejects.toThrow();
+    const h2 = harness();
+    await provision("1.0.0", h2.deps);
+    expect(await readFile(part, "utf8")).toBe("done");
+    const dl = h2.calls.find((c) => c.args.includes("download"))!;
+    expect(dl.args).toContain(h.ffmpegDir);
+  });
+
+  it("rollback restores previous", async () => {
+    const h = harness();
+    await provision("1.0.0", h.deps);
+    await provision("1.1.0", h.deps);
+    await rollback(h.engineRoot, h.deps.fs);
+    const cur = JSON.parse(await readFile(join(h.engineRoot, "current.json"), "utf8"));
+    expect(cur.version).toBe("1.0.0");
+    expect(cur.previous.version).toBe("1.1.0");
+    expect(h.renames.filter(([, to]) => to.endsWith("current.json")).length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("rollback without previous throws", async () => {
+    const h = harness();
+    await provision("1.0.0", h.deps);
+    await expect(rollback(h.engineRoot, h.deps.fs)).rejects.toThrow(/previous/);
+  });
+
+  it("stream starting mid-provision defers at next step, then resumes", async () => {
+    let streaming = false;
+    const h = harness({ obs: () => ({ ...OK_OBS, streaming }) });
+    const base = h.deps.runner;
+    h.deps.runner = async (s) => {
+      const r = await base(s);
+      if (s.args[0] === "python" && s.args[1] === "install") streaming = true;
+      return r;
+    };
+    const r = await provision("1.0.0", h.deps);
+    expect(r).toEqual({ state: "deferred", reason: "obs_active" });
+    const seen = h.calls.length;
+    expect(h.calls.some((c) => c.args[0] === "pip")).toBe(false);
+    await expect(stat(join(h.engineRoot, "current.json"))).rejects.toThrow();
+
+    streaming = false;
+    const r2 = await provision("1.0.0", h.deps);
+    expect(r2.state).toBe("ready");
+    const later = h.calls.slice(seen);
+    expect(later.some((c) => c.args[0] === "python" && c.args[1] === "install")).toBe(false);
+    expect(later.some((c) => c.args[0] === "export")).toBe(true);
+  });
+
+  it("deferred before first step runs nothing", async () => {
+    const h = harness({ obs: () => ({ ...OK_OBS, recording: true }) });
+    expect(await provision("1.0.0", h.deps)).toEqual({ state: "deferred", reason: "obs_active" });
+    expect(h.calls).toHaveLength(0);
+  });
+
+  it("paths with spaces passed as single argv elements", async () => {
+    const h = harness();
+    await provision("1.0.0", h.deps);
+    expect(h.deps.uv).toContain(" ");
+    const pip = h.calls.find((c) => c.args[0] === "pip")!;
+    expect(pip.args[pip.args.indexOf("--target") + 1]).toBe(join(h.engineRoot, "engine-1.0.0", "deps"));
+    expect(pip.args).toContain(h.python);
+    for (const c of h.calls) for (const a of c.args) expect(a).not.toMatch(/^"|"$/);
+  });
+
+  it("policy block becomes needs_it", async () => {
+    const h = harness({
+      fail: (s) => s.args[0] === "pip",
+      isPolicyBlock: () => ["C:/blocked/python.exe"],
+    });
+    const r = await provision("1.0.0", h.deps);
+    expect(r).toEqual({ state: "needs_it", paths: ["C:/blocked/python.exe"] });
+  });
+
+  it("preflight failure throws and runs nothing", async () => {
+    const h = harness();
+    h.deps.preflight = async () => ({
+      ok: false,
+      problems: [{ code: "disk", message: "no space", detail: "" }],
+    });
+    await expect(provision("1.0.0", h.deps)).rejects.toThrow(/no space/);
+    expect(h.calls).toHaveLength(0);
+  });
+
+  it("step5 is the only place the engine CLI is used before selftest", async () => {
+    const h = harness();
+    await provision("1.0.0", h.deps);
+    expect(h.calls.filter(STEP5).map((c) => c.args[2])).toEqual(["download", "install-ffmpeg", "--selftest"]);
+  });
+});
+
+describe("runner", () => {
+  it("lowPriorityCommand wraps per platform", () => {
+    expect(lowPriorityCommand("darwin", "/a b/py", ["x"])).toEqual({
+      cmd: "taskpolicy", args: ["-b", "/a b/py", "x"],
+    });
+    expect(lowPriorityCommand("linux", "/a b/py", ["x"])).toEqual({
+      cmd: "nice", args: ["-n", "10", "/a b/py", "x"],
+    });
+    expect(lowPriorityCommand("win32", "C:\\a b\\py.exe", ["x"])).toEqual({
+      cmd: "C:\\a b\\py.exe", args: ["x"],
+    });
+  });
+
+  it("windows sets BELOW_NORMAL right after spawn", async () => {
+    const setPriority = vi.fn();
+    const { EventEmitter } = await import("node:events");
+    const child = Object.assign(new EventEmitter(), {
+      pid: 4242,
+      stdout: new EventEmitter(),
+      stderr: new EventEmitter(),
+    });
+    const spawn = vi.fn(() => {
+      queueMicrotask(() => child.emit("close", 0));
+      return child;
+    });
+    const run = createSpawnRunner({ platform: "win32", spawn: spawn as never, setPriority });
+    const r = await run({ cmd: "C:\\a b\\uv.exe", args: ["x y"], env: { A: "1" }, lowPriority: true });
+    expect(r.code).toBe(0);
+    expect(setPriority).toHaveBeenCalledWith(4242, expect.any(Number));
+    const opts = (spawn.mock.calls[0] as unknown[])[2] as { shell?: boolean };
+    expect(opts.shell ?? false).toBe(false);
+  });
+
+  it("resolveUv honours JUMUAH_UV", () => {
+    expect(resolveUv("/r", "linux", { JUMUAH_UV: "/dev/uv" })).toBe("/dev/uv");
+    expect(resolveUv("/r", "linux", {})).toBe("/r/bin/uv");
+  });
+});
