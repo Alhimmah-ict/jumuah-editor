@@ -333,6 +333,25 @@ describe("provision", () => {
     expect(r).toEqual({ state: "needs_it", paths: ["C:/blocked/python.exe"] });
   });
 
+  it("detector receives exit code and stderr for a failed step, and the thrown error for a spawn failure", async () => {
+    const seen: unknown[] = [];
+    const h = harness({ fail: (s) => s.args[0] === "pip", isPolicyBlock: (i) => (seen.push(i), false) });
+    await expect(provision("1.0.0", h.deps)).rejects.toThrow(/deps failed/);
+    expect(seen).toEqual([{ exitCode: 1, stderr: "boom" }]);
+
+    const h2 = harness();
+    const eperm = Object.assign(new Error("spawn EPERM"), { code: "EPERM", errno: -4048 });
+    const inner = h2.deps.runner;
+    h2.deps.runner = async (spec) => {
+      if (spec.args[0] === "pip") throw eperm;
+      return inner(spec);
+    };
+    const seen2: unknown[] = [];
+    h2.deps.isPolicyBlock = (i) => (seen2.push(i), true);
+    expect((await provision("1.0.0", h2.deps)).state).toBe("needs_it");
+    expect(seen2).toEqual([{ spawnError: eperm }]);
+  });
+
   it("preflight failure throws and runs nothing", async () => {
     const h = harness();
     h.deps.preflight = async () => ({

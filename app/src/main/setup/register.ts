@@ -2,11 +2,12 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { app } from "electron";
+import { app, clipboard } from "electron";
 import { z } from "zod";
 import type { ObsStatus } from "../guard/schedule";
 import { emitEvent, registerChannel } from "../ipc/handlers";
 import { appPaths, type Platform } from "../paths";
+import { askItPaths, isPolicyBlock } from "./policyBlock";
 import { SetupController } from "./controller";
 import { resignTree } from "./macos";
 import { preflight } from "./preflight";
@@ -38,6 +39,8 @@ export function registerSetup(w: SetupWiring): SetupController {
   const platform = process.platform as Platform;
   const paths = appPaths(platform, process.env, homedir());
   const resourcesPath = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), "..");
+  // The folder holding the app itself (the install dir when packaged).
+  const installDir = app.isPackaged ? path.dirname(process.execPath) : app.getAppPath();
   const lock = path.join(resourcesPath, "locks", "ffmpeg.lock.json");
 
   const controller = new SetupController(
@@ -54,6 +57,7 @@ export function registerSetup(w: SetupWiring): SetupController {
         obs: w.obsStatus ?? (() => NO_OBS),
         now: () => new Date(),
         progress: onProgress,
+        isPolicyBlock: (input) => isPolicyBlock(input, platform) && askItPaths(paths, installDir, platform),
         log: (m) => console.warn(`[setup] ${m}`),
         // TODO(Stage 1 supervisor wiring): pass beforeSwap that stops EngineSupervisor
         resignTree: platform === "darwin" ? (dir) => resignTree(dir) : undefined,
@@ -80,6 +84,10 @@ export function registerSetup(w: SetupWiring): SetupController {
   registerChannel("setup.retry", z.undefined(), () => {
     controller.retry().catch((e: unknown) => console.warn(`[setup] retry failed: ${String(e)}`));
     return controller.status();
+  });
+  // Main denies renderer permission requests, so copying goes through main.
+  registerChannel("clipboard.writeText", z.string().max(10_000), (text) => {
+    clipboard.writeText(text);
   });
   return controller;
 }

@@ -5,6 +5,7 @@ import { posix, win32 } from "node:path";
 import { blockReason, type BlockReason, type ObsStatus } from "../guard/schedule";
 import { uvBinary, type AppPaths, type Platform } from "../paths";
 import type { ResignSummary } from "./macos";
+import type { PolicyInput } from "./policyBlock";
 import type { PreflightResult } from "./preflight";
 
 /*
@@ -73,8 +74,8 @@ export interface ProvisionDeps {
   progress: (p: { step: StepName; index: number; total: number }) => void;
   /** Diagnostics sink (e.g. a failed best-effort prune). */
   log?: (msg: string) => void;
-  /** Task 12 supplies the real detector. Return blocked paths (or true) when the error is a policy block. */
-  isPolicyBlock?: (err: unknown) => boolean | string[];
+  /** Return blocked paths (or true) when the failure is an IT policy block (see policyBlock.ts). */
+  isPolicyBlock?: (input: PolicyInput) => boolean | string[];
   /**
    * Called right before the first rename of an in-place rebuild (the swap replaces an existing live dir).
    * Use it to stop the engine supervisor so Windows does not hold python.exe open in the live dir. If it
@@ -164,6 +165,8 @@ class StepError extends Error {
   constructor(
     readonly step: StepName,
     message: string,
+    readonly exitCode?: number,
+    readonly stderr?: string,
   ) {
     super(message);
   }
@@ -356,7 +359,7 @@ export async function provision(version: string, deps: ProvisionDeps): Promise<P
   const run = async (step: StepName, cmd: string, args: string[], env: Record<string, string>): Promise<RunResult> => {
     const r = await deps.runner({ cmd, args, env, lowPriority: true });
     if (r.code !== 0) {
-      throw new StepError(step, `${step} failed (exit ${r.code}): ${(r.stderr || r.stdout).trim().slice(0, 500)}`);
+      throw new StepError(step, `${step} failed (exit ${r.code}): ${(r.stderr || r.stdout).trim().slice(0, 500)}`, r.code, r.stderr);
     }
     return r;
   };
@@ -461,7 +464,11 @@ export async function provision(version: string, deps: ProvisionDeps): Promise<P
     }
   } catch (err) {
     await fs.rm(stateFile, { force: true });
-    const blocked = deps.isPolicyBlock?.(err) ?? false;
+    const blocked = deps.isPolicyBlock?.(
+      err instanceof StepError && err.exitCode !== undefined
+        ? { exitCode: err.exitCode, stderr: err.stderr }
+        : { spawnError: err as NodeJS.ErrnoException },
+    ) ?? false;
     if (blocked) {
       return { state: "needs_it", paths: Array.isArray(blocked) ? blocked : [paths.pythonDir, engineRoot] };
     }

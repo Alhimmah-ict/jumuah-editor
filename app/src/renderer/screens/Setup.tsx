@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { AskIT } from "./AskIT";
 import type { SetupState, StepState } from "../../main/setup/controller";
 
 const LABELS: Record<string, string> = {
@@ -46,7 +47,10 @@ export function Setup() {
         </ol>
       )}
       {state.message && <p role={problem ? "alert" : "status"}>{state.message}</p>}
-      {(state.phase === "idle" || state.phase === "deferred" || problem) && (
+      {state.phase === "needs_it" && state.paths && (
+        <AskIT paths={state.paths} retryDisabled={running} onRetry={() => act("setup.retry")} />
+      )}
+      {(state.phase === "idle" || state.phase === "deferred" || state.phase === "error") && (
         <button type="button" disabled={running} onClick={() => act(state.phase === "idle" ? "setup.start" : "setup.retry")}>
           {state.phase === "idle" ? "Start setup" : "Retry"}
         </button>
