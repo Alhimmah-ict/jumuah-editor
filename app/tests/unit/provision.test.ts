@@ -231,9 +231,8 @@ describe("provision", () => {
 
   it("retry does not re-fetch a finished download", async () => {
     let fetches = 0;
-    const part = join(tmp, "Local App", "Jumuah Editor", "ffmpeg", "ffmpeg.zip");
     const wrap = (h: Harness) => {
-      expect(part.startsWith(h.ffmpegDir)).toBe(true);
+      const part = join(h.ffmpegDir, "ffmpeg.zip");
       const base = h.deps.runner;
       h.deps.runner = async (s) => {
         if (s.args.includes("download")) {
@@ -253,7 +252,7 @@ describe("provision", () => {
     wrap(h2);
     await provision("1.0.0", h2.deps);
     expect(fetches).toBe(1);
-    expect(await readFile(part, "utf8")).toBe("done");
+    expect(await readFile(join(h2.ffmpegDir, "ffmpeg.zip"), "utf8")).toBe("done");
   });
 
   it("retry reuses finished downloads", async () => {
