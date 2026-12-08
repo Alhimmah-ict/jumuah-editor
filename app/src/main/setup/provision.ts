@@ -550,7 +550,7 @@ async function recoverAndClean(
       [cur, cur?.previous ?? null].filter((r): r is NonNullable<typeof r> => !!r).map((r) => p.basename(r.path)),
     );
     for (const name of (await fs.readdir(engineRoot)) as string[]) {
-      const m = /^engine-(.+).(old|new)$/.exec(name);
+      const m = /^engine-(.+)\.(old|new)$/.exec(name);
       if (!m) continue;
       if (keepNames.has(name)) continue; // a real target whose version happens to end in .old/.new
       const base = p.join(engineRoot, `engine-${m[1]}`);

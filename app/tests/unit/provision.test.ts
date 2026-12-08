@@ -671,6 +671,30 @@ describe("crash windows and resume validation", () => {
     expect((await readCur(h)).previous?.version).toBe("1.0.0-new");
   });
 
+  it("stale-dir regex needs a literal dot: engine-9.9.9-new stays, engine-9.9.9.new goes", async () => {
+    const h = harness();
+    await provision("1.0.0", h.deps);
+    await mkdir(join(h.engineRoot, "engine-9.9.9-new"), { recursive: true });
+    await mkdir(join(h.engineRoot, "engine-9.9.9.new"), { recursive: true });
+    const blocked = { ...h.deps, obs: () => ({ ...OK_OBS, streaming: true }) };
+    expect((await provision("2.0.0", blocked)).state).toBe("deferred"); // cleanup runs, prune does not
+    expect(await exists(join(h.engineRoot, "engine-9.9.9-new"))).toBe(true);
+    expect(await exists(join(h.engineRoot, "engine-9.9.9.new"))).toBe(false);
+  });
+
+  it("beforeSwap is not called when the rebuild finds no live dir", async () => {
+    const h = harness();
+    await provision("1.0.0", h.deps);
+    let called = 0;
+    h.deps.beforeSwap = async () => {
+      called++;
+    };
+    await rm(join(h.engineRoot, "engine-1.0.0"), { recursive: true, force: true });
+    expect((await provision("1.0.0", h.deps)).state).toBe("ready");
+    expect(called).toBe(0);
+    expect(await exists(join(h.engineRoot, "engine-1.0.0", "deps"))).toBe(true);
+  });
+
   it("spawn env hygiene", async () => {
     const h = harness();
     await provision("1.0.0", h.deps);
