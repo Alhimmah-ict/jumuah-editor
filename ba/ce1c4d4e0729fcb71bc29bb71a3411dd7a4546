@@ -1,0 +1,34 @@
+app/src/main/setup/controller.ts
+  s_1dd5fd9a3d50c1::t_3779b5a21fe2ad 16-17,106
+app/src/main/setup/provision.ts
+  s_1dd5fd9a3d50c1::t_3779b5a21fe2ad 62,175-184,370-375,483-487,490-494
+app/src/renderer/screens/AskIT.tsx
+  s_1dd5fd9a3d50c1::t_3779b5a21fe2ad 5,35-40
+app/src/main/setup/register.ts
+  s_1dd5fd9a3d50c1::t_3779b5a21fe2ad 42-43
+app/src/renderer/screens/Setup.tsx
+  s_1dd5fd9a3d50c1::t_3779b5a21fe2ad 51
+app/tests/unit/policyBlock.test.ts
+  s_1dd5fd9a3d50c1::t_b54b9697f4ad8e 45-53
+app/tests/unit/provision.test.ts
+  s_1dd5fd9a3d50c1::t_b54b9697f4ad8e 356-357,359-371,373-374
+  s_1dd5fd9a3d50c1::t_3a3686ea439eab 1,334,358,372
+app/tests/unit/setupController.test.ts
+  s_1dd5fd9a3d50c1::t_b54b9697f4ad8e 57-61
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bace1c4d4e0729fcb71bc29bb71a3411dd7a4546",
+  "prompts": {},
+  "sessions": {
+    "s_1dd5fd9a3d50c1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "958a9899-5cf1-47f1-8772-b3c6e08b3e38",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Dawah <ict@alhimmah.nl>"
+    }
+  }
+}
