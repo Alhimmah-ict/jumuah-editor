@@ -1,4 +1,4 @@
-// jmedia://<projectId>/<artifactId>: serves library media by opaque IDs with Range support.
+// jmedia://media/<projectId>/<artifactId> (IDs in the path: an all-digit host would be canonicalised to IPv4): serves library media by opaque IDs with Range support.
 // This module must stay importable without Electron (unit tests); Electron is loaded lazily.
 import { open, realpath, type FileHandle } from "node:fs/promises";
 import path from "node:path";
@@ -37,7 +37,7 @@ function header(req: MediaRequest, name: string): string | null {
 /** Strict parse of the raw URL string (never the normalised one, which would hide `..`). */
 function parseIds(raw: string): { projectId: string; artifactId: string } | null {
   if (/\.\.|%2e|%5c|%00|\\|\0/i.test(raw)) return null;
-  const m = /^jmedia:\/\/([^/?#:@]*)\/([^/?#]*)$/.exec(raw);
+  const m = /^jmedia:\/\/media\/([^/?#]*)\/([^/?#]*)$/.exec(raw);
   if (!m || !ID.test(m[1]) || !ID.test(m[2])) return null;
   return { projectId: m[1], artifactId: m[2] };
 }

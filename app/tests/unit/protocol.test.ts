@@ -6,7 +6,8 @@ import { handleMediaRequest } from "../../src/main/media/protocol";
 
 const P = "a".repeat(32);
 const A = "b".repeat(32);
-const url = `jmedia://${P}/${A}`;
+const M = "jmedia://media/";
+const url = `${M}${P}/${A}`;
 const DATA = Buffer.from("0123456789abcdefghijklmnopqrstuvwxyz");
 
 let base: string;
@@ -118,27 +119,37 @@ describe("handleMediaRequest", () => {
     expect((await handleMediaRequest(req(), ok(path.join(root, "nope.mp4")), () => [root])).status).toBe(404);
   });
 
+  it("all-digit project id resolves", async () => {
+    const resolve = ok(file);
+    const r = await handleMediaRequest(req({}, `${M}${"1".repeat(32)}/${A}`), resolve, () => [root]);
+    expect(r.status).toBe(200);
+    expect(resolve).toHaveBeenCalledWith("1".repeat(32), A);
+  });
+
   it("malformed URLs are rejected before resolving", async () => {
     const bad = [
-      `jmedia://${P}/../${A}`,
-      `jmedia://${P}/%2e%2e`,
-      `jmedia://${P}/%2E%2E/${A}`,
-      `jmedia://${P}/${A}/extra`,
-      `jmedia://${P}/${A}%5cx`,
-      `jmedia://${P}/${A}` + String.fromCharCode(92) + "x",
-      `jmedia://${P}/` + String.fromCharCode(92) + A,
-      `jmedia://${P}\${A}`,
-      `jmedia://${P}/${A}%00`,
-      `jmedia://${P}/`,
-      `jmedia:///${A}`,
-      `jmedia://${P}`,
-      `jmedia://${"A".repeat(32)}/${A}`,
-      `jmedia://${P}/${"g".repeat(32)}`,
-      `jmedia://${P}/${"b".repeat(31)}`,
-      `jmedia://${P}:80/${A}`,
-      `jmedia://user@${P}/${A}`,
+      `${M}${P}/../${A}`,
+      `${M}${P}/%2e%2e`,
+      `${M}${P}/%2E%2E/${A}`,
+      `${M}${P}/${A}/extra`,
+      `${M}${P}/${A}%5cx`,
+      `${M}${P}/${A}` + String.fromCharCode(92) + "x",
+      `${M}${P}/` + String.fromCharCode(92) + A,
+      `${M}${P}` + String.fromCharCode(92) + A,
+      `${M}${P}/${A}%00`,
+      `${M}${P}/`,
+      `${M}${P}`,
+      `${M}/${A}`,
+      `jmedia:///${P}/${A}`,
+      `jmedia://${P}/${A}`,
+      `jmedia://other/${P}/${A}`,
+      `jmedia://media:80/${P}/${A}`,
+      `jmedia://user@media/${P}/${A}`,
+      `${M}${"A".repeat(32)}/${A}`,
+      `${M}${P}/${"g".repeat(32)}`,
+      `${M}${P}/${"b".repeat(31)}`,
       `jmedia:////server/share/x`,
-      `http://${P}/${A}`,
+      `http://media/${P}/${A}`,
     ];
     for (const u of bad) {
       const resolve = ok(file);

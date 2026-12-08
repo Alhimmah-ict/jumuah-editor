@@ -10,7 +10,7 @@ export type EngineCall = (method: string, params: Record<string, unknown>) => Pr
 
 export function registerMediaIpc(): void {
   registerChannel("media.url", z.object({ projectId: Hex32, artifactId: Hex32 }), ({ projectId, artifactId }) =>
-    `${MEDIA_SCHEME}://${projectId}/${artifactId}`,
+    `${MEDIA_SCHEME}://media/${projectId}/${artifactId}`,
   );
 }
 

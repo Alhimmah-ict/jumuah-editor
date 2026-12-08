@@ -97,8 +97,7 @@ test("jmedia scheme is registered and CSP allows media-src jmedia:", async () =>
   const meta = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute("content");
   expect(meta).toContain("media-src jmedia:");
   // Fetched from main (the renderer's connect-src is 'self' only): a registered handler answers 404 for unknown IDs.
-  // Not all digits: Chromium canonicalises an all-numeric host of a standard scheme into an IPv4 address.
-  const zeros = "0".repeat(31) + "a";
-  const status = await app.evaluate(async ({ net }, u) => (await net.fetch(u)).status, `jmedia://${zeros}/${zeros}`);
+  const zeros = "0".repeat(32);
+  const status = await app.evaluate(async ({ net }, u) => (await net.fetch(u)).status, `jmedia://media/${zeros}/${zeros}`);
   expect(status).toBe(404);
 });
