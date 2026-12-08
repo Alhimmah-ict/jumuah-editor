@@ -1,0 +1,57 @@
+app/src/main/obs/register.ts
+  s_1dd5fd9a3d50c1::t_36345368ad391a 1-41
+app/src/main/media/protocol.ts
+  s_1dd5fd9a3d50c1::t_779130e769f84d 69-70
+app/src/renderer/screens/Library.tsx
+  s_1dd5fd9a3d50c1::t_938a4af7421192 1-3,5,10-13
+app/src/main/settings.ts
+  s_1dd5fd9a3d50c1::t_c8df4bee8e14da 35
+  s_1dd5fd9a3d50c1::t_32b84d7872adaa 11-13
+  s_1dd5fd9a3d50c1::t_6cc3e910b41875 19
+app/tests/unit/lifecycle.test.ts
+  s_1dd5fd9a3d50c1::t_27c9c855222530 1-7,9-111
+  s_1dd5fd9a3d50c1::t_2f08423ef328e0 8
+app/tests/unit/obsWatch.test.ts
+  s_1dd5fd9a3d50c1::t_b1694f203b8bfb 1-88,90-292
+  s_1dd5fd9a3d50c1::t_a63e8ebe0ffc81 89
+app/src/main/obs/watch.ts
+  s_1dd5fd9a3d50c1::t_06ae12f511309e 1-236
+app/src/main/engine/lifecycle.ts
+  s_1dd5fd9a3d50c1::t_7307ad2dc887f1 1-108
+app/tests/unit/secrets.test.ts
+  s_1dd5fd9a3d50c1::t_4afcaab0fb09aa 1-48
+app/src/main/main.ts
+  s_1dd5fd9a3d50c1::t_1d0a5968b5d86b 187-191
+  s_1dd5fd9a3d50c1::t_8c35d9e539337b 2-3,7-9,12-16
+  s_1dd5fd9a3d50c1::t_69816eae74ba71 173,177-181
+  s_1dd5fd9a3d50c1::t_fb3e4c67e8e427 34-78,80-90,92
+app/src/main/media/register.ts
+  s_1dd5fd9a3d50c1::t_f6954ef945131b 5
+  s_1dd5fd9a3d50c1::t_61b065274dc129 17-19,22-27
+app/src/main/secrets.ts
+  s_1dd5fd9a3d50c1::t_7867531a7c86af 1-80
+app/src/renderer/screens/ObsSettings.tsx
+  s_1dd5fd9a3d50c1::t_0e187ede5e3004 1-76
+app/src/main/setup/register.ts
+  s_1dd5fd9a3d50c1::t_7c0958894ab3cf 72-75
+  s_1dd5fd9a3d50c1::t_b94c1102fbca9b 11
+  s_1dd5fd9a3d50c1::t_8b8df0134c0861 67
+  s_1dd5fd9a3d50c1::t_ea93ee02cbb3cc 36-39
+  s_1dd5fd9a3d50c1::t_3b695392f49f88 71
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "da11c68bbe421a09c0067f213468de54667b2265",
+  "prompts": {},
+  "sessions": {
+    "s_1dd5fd9a3d50c1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "958a9899-5cf1-47f1-8772-b3c6e08b3e38",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Dawah <ict@alhimmah.nl>"
+    }
+  }
+}
