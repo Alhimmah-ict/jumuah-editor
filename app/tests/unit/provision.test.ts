@@ -1,3 +1,4 @@
+import { isPolicyBlock as realIsPolicyBlock } from "../../src/main/setup/policyBlock";
 import { mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -330,7 +331,7 @@ describe("provision", () => {
       isPolicyBlock: () => ["C:/blocked/python.exe"],
     });
     const r = await provision("1.0.0", h.deps);
-    expect(r).toEqual({ state: "needs_it", paths: ["C:/blocked/python.exe"] });
+    expect(r).toMatchObject({ state: "needs_it", paths: ["C:/blocked/python.exe"] });
   });
 
   it("detector receives exit code and stderr for a failed step, and the thrown error for a spawn failure", async () => {
@@ -350,6 +351,25 @@ describe("provision", () => {
     h2.deps.isPolicyBlock = (i) => (seen2.push(i), true);
     expect((await provision("1.0.0", h2.deps)).state).toBe("needs_it");
     expect(seen2).toEqual([{ spawnError: eperm }]);
+  });
+
+  it("an EPERM from fs.rename in the flip is not a policy block", async () => {
+    const seen: unknown[] = [];
+    const h = harness({ isPolicyBlock: (i) => (seen.push(i), realIsPolicyBlock(i, "win32")) });
+    const inner = h.deps.fs.rename;
+    h.deps.fs.rename = (async (a: string, b: string) => {
+      if (String(b).endsWith("current.json")) throw Object.assign(new Error("EPERM rename"), { code: "EPERM", errno: -4048 });
+      return inner(a, b);
+    }) as typeof inner;
+    await expect(provision("1.0.0", h.deps)).rejects.toThrow(/EPERM rename/);
+    expect(seen).toEqual([{}]);
+  });
+
+  it("needs_it carries the original error text as detail", async () => {
+    const h = harness({ fail: (s) => s.args[0] === "pip", isPolicyBlock: () => true });
+    const r = await provision("1.0.0", h.deps);
+    expect(r).toMatchObject({ state: "needs_it" });
+    expect((r as { detail?: string }).detail).toContain("deps failed (exit 1): boom");
   });
 
   it("preflight failure throws and runs nothing", async () => {

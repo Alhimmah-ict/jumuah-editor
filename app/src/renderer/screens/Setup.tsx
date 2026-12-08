@@ -48,7 +48,7 @@ export function Setup() {
       )}
       {state.message && <p role={problem ? "alert" : "status"}>{state.message}</p>}
       {state.phase === "needs_it" && state.paths && (
-        <AskIT paths={state.paths} retryDisabled={running} onRetry={() => act("setup.retry")} />
+        <AskIT paths={state.paths} detail={state.detail} retryDisabled={running} onRetry={() => act("setup.retry")} />
       )}
       {(state.phase === "idle" || state.phase === "deferred" || state.phase === "error") && (
         <button type="button" disabled={running} onClick={() => act(state.phase === "idle" ? "setup.start" : "setup.retry")}>

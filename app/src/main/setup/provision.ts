@@ -59,7 +59,7 @@ export type StepName = (typeof STEPS)[number];
 export type ProvisionResult =
   | { state: "ready"; backend: string; enginePath: string }
   | { state: "deferred"; reason: Exclude<BlockReason, null> }
-  | { state: "needs_it"; paths: string[] };
+  | { state: "needs_it"; paths: string[]; detail?: string };
 
 export interface ProvisionDeps {
   platform: Platform;
@@ -169,6 +169,16 @@ class StepError extends Error {
     readonly stderr?: string,
   ) {
     super(message);
+  }
+}
+
+/** A child process could not be started (Node spawn error). Only this counts as a spawn-level policy block. */
+export class SpawnFailed extends Error {
+  constructor(
+    readonly step: StepName,
+    readonly original: NodeJS.ErrnoException,
+  ) {
+    super(`${step} could not start a program: ${original.message}`);
   }
 }
 
@@ -357,7 +367,12 @@ export async function provision(version: string, deps: ProvisionDeps): Promise<P
   const save = () => writeAtomic(fs, stateFile, st);
 
   const run = async (step: StepName, cmd: string, args: string[], env: Record<string, string>): Promise<RunResult> => {
-    const r = await deps.runner({ cmd, args, env, lowPriority: true });
+    let r: RunResult;
+    try {
+      r = await deps.runner({ cmd, args, env, lowPriority: true });
+    } catch (e) {
+      throw new SpawnFailed(step, e as NodeJS.ErrnoException);
+    }
     if (r.code !== 0) {
       throw new StepError(step, `${step} failed (exit ${r.code}): ${(r.stderr || r.stdout).trim().slice(0, 500)}`, r.code, r.stderr);
     }
@@ -465,12 +480,18 @@ export async function provision(version: string, deps: ProvisionDeps): Promise<P
   } catch (err) {
     await fs.rm(stateFile, { force: true });
     const blocked = deps.isPolicyBlock?.(
-      err instanceof StepError && err.exitCode !== undefined
-        ? { exitCode: err.exitCode, stderr: err.stderr }
-        : { spawnError: err as NodeJS.ErrnoException },
+      err instanceof SpawnFailed
+        ? { spawnError: err.original }
+        : err instanceof StepError && err.exitCode !== undefined
+          ? { exitCode: err.exitCode, stderr: err.stderr }
+          : {}, // preflight, fs and other errors are never policy blocks
     ) ?? false;
     if (blocked) {
-      return { state: "needs_it", paths: Array.isArray(blocked) ? blocked : [paths.pythonDir, engineRoot] };
+      return {
+        state: "needs_it",
+        paths: Array.isArray(blocked) ? blocked : [paths.pythonDir, engineRoot],
+        detail: err instanceof Error ? err.message : String(err),
+      };
     }
     throw err;
   }

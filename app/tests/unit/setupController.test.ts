@@ -54,6 +54,11 @@ describe("SetupController", () => {
     expect(r.message).toContain("C:/a b");
   });
 
+  it("needs_it carries the technical detail", async () => {
+    const c = new SetupController(async () => ({ state: "needs_it", paths: ["/a"], detail: "spawn EPERM" }), () => {});
+    expect((await c.start()).detail).toBe("spawn EPERM");
+  });
+
   it("start when already ready does not re-provision", async () => {
     let calls = 0;
     const c = new SetupController(async () => {

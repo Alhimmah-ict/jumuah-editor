@@ -42,6 +42,15 @@ describe("askItPaths", () => {
       w(local, "Jumuah Editor", "ffmpeg"),
     ]);
   });
+  it("posix paths keep spaces", () => {
+    const paths = appPaths("darwin", {}, "/Users/a b");
+    expect(askItPaths(paths, "/Applications/Jumuah Editor.app", "darwin")).toEqual([
+      "/Applications/Jumuah Editor.app",
+      "/Users/a b/Library/Application Support/Jumuah Editor",
+      "/Users/a b/Library/Application Support/Jumuah Editor/python",
+      "/Users/a b/Library/Application Support/Jumuah Editor/ffmpeg",
+    ]);
+  });
   it("request text lists one folder per line", () => {
     const t = itRequestText([w("C:", "A B"), w("C:", "C")]);
     expect(t.split("\n")).toContain(w("C:", "A B"));

@@ -13,6 +13,8 @@ export interface SetupState {
   message?: string;
   reason?: Exclude<BlockReason, null>;
   paths?: string[];
+  /** Technical detail of the underlying error (needs_it), shown as text. */
+  detail?: string;
 }
 
 export interface Progress {
@@ -101,6 +103,7 @@ export class SetupController {
           phase: "needs_it",
           steps: this.relabel(active, "failed"),
           paths: r.paths,
+          detail: r.detail,
           message: `Your computer's security policy blocked setup. Ask your IT administrator to allow Jumuah Editor to run files in: ${r.paths.join(", ")}`,
         });
       }

@@ -39,7 +39,8 @@ export function registerSetup(w: SetupWiring): SetupController {
   const platform = process.platform as Platform;
   const paths = appPaths(platform, process.env, homedir());
   const resourcesPath = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), "..");
-  // The folder holding the app itself (the install dir when packaged).
+  // The folder holding the app itself: the install dir when packaged. In dev it is the app/ project folder,
+  // which is only illustrative (nothing is installed there).
   const installDir = app.isPackaged ? path.dirname(process.execPath) : app.getAppPath();
   const lock = path.join(resourcesPath, "locks", "ffmpeg.lock.json");
 

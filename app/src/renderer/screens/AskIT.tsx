@@ -2,7 +2,7 @@ import { useState } from "react";
 import { itRequestText } from "../itRequestText";
 
 /** Shown when Windows security policy blocked setup. All values render as text, never HTML. */
-export function AskIT({ paths, onRetry, retryDisabled = false }: { paths: string[]; onRetry: () => void; retryDisabled?: boolean }) {
+export function AskIT({ paths, detail, onRetry, retryDisabled = false }: { paths: string[]; detail?: string; onRetry: () => void; retryDisabled?: boolean }) {
   const [copied, setCopied] = useState<"idle" | "ok" | "failed">("idle");
 
   const copy = () => {
@@ -32,6 +32,12 @@ export function AskIT({ paths, onRetry, retryDisabled = false }: { paths: string
       <button type="button" disabled={retryDisabled} onClick={onRetry}>
         Retry
       </button>
+      {detail && (
+        <>
+          <h4>Technical detail</h4>
+          <pre>{detail}</pre>
+        </>
+      )}
       {copied === "ok" && <p role="status">Copied. Paste it into a message to your IT administrator.</p>}
       {copied === "failed" && <p role="alert">Could not copy. Select the folders above and copy them by hand.</p>}
     </section>
