@@ -1,0 +1,48 @@
+app/tests/unit/provision.test.ts
+  s_1dd5fd9a3d50c1::t_4278fbe82b8a17 361
+  s_1dd5fd9a3d50c1::t_007d269ef65613 366
+  s_1dd5fd9a3d50c1::t_f61909df54a183 18,48-49,51,63-64,75,107,120,133,158,164-167,349-360,362-365,367-374
+app/src/main/setup/provision.ts
+  s_1dd5fd9a3d50c1::t_3e4659bc100376 7,84-85,160,390-395,411-415,418-423,498-503
+app/tests/unit/macos.test.ts
+  s_1dd5fd9a3d50c1::t_e7c17b271e13ae 1-81
+app/tests/unit/setupController.test.ts
+  s_1dd5fd9a3d50c1::t_f480d603dc1a0d 1-67
+app/src/main/main.ts
+  s_1dd5fd9a3d50c1::t_7cfad7c57ec0f0 6,23
+app/src/main/setup/register.ts
+  s_1dd5fd9a3d50c1::t_7cfad7c57ec0f0 1-13,15-63,65-79
+  s_1dd5fd9a3d50c1::t_19527d6359e7a2 14,64
+app/src/renderer/App.tsx
+  s_1dd5fd9a3d50c1::t_7cfad7c57ec0f0 2,5-10
+engine/tests/test_cli_download.py
+  s_1dd5fd9a3d50c1::t_4020cb81531ee8 1-8,10-131
+  s_1dd5fd9a3d50c1::t_8e4c1801dc7f17 9
+app/src/main/setup/macos.ts
+  s_1dd5fd9a3d50c1::t_06f970238dea32 1-98
+app/src/main/setup/controller.ts
+  s_1dd5fd9a3d50c1::t_19527d6359e7a2 40,46-53,79
+  s_1dd5fd9a3d50c1::t_f480d603dc1a0d 1-39,41-45,54-78,80-116
+app/src/renderer/screens/Setup.tsx
+  s_1dd5fd9a3d50c1::t_19527d6359e7a2 41-45
+  s_1dd5fd9a3d50c1::t_7cfad7c57ec0f0 1-40,46-57
+engine/src/jumuah_engine/__main__.py
+  s_1dd5fd9a3d50c1::t_2219f2069bf962 5,8-43,63-64
+  s_1dd5fd9a3d50c1::t_29e06bf8e6360f 47-49
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ae3857a6a39cb8e57f7b3c6d118a4294a9e95b02",
+  "prompts": {},
+  "sessions": {
+    "s_1dd5fd9a3d50c1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "958a9899-5cf1-47f1-8772-b3c6e08b3e38",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Dawah <ict@alhimmah.nl>"
+    }
+  }
+}
