@@ -16,9 +16,14 @@ const MAGICS = ["feedfacf", "cffaedfe", "cafebabe", "bebafeca"];
 
 describe("isMachO", () => {
   it("true for the four magics, false otherwise", () => {
-    for (const m of MAGICS) expect(isMachO(Buffer.from(m, "hex"))).toBe(true);
+    for (const m of MAGICS.filter((x) => x !== "bebafeca")) expect(isMachO(Buffer.from(m + "00000002", "hex"))).toBe(true);
+    expect(isMachO(Buffer.from("bebafeca02000000", "hex"))).toBe(true);
+    expect(isMachO(Buffer.from("cafebabe00000000", "hex"))).toBe(false);
+    expect(isMachO(Buffer.from("cafebabe", "hex"))).toBe(false);
     expect(isMachO(Buffer.from("#!/bin", "utf8"))).toBe(false);
     expect(isMachO(Buffer.from("feed", "hex"))).toBe(false);
+    // Java class file: cafebabe, minor 0, major 0x34
+    expect(isMachO(Buffer.from("cafebabe00000034", "hex"))).toBe(false);
     expect(isMachO(Buffer.alloc(0))).toBe(false);
   });
 });
@@ -61,7 +66,7 @@ describe("resignTree", () => {
   });
 
   it("verifies at most 4 files at a time", async () => {
-    for (let i = 0; i < 10; i++) await writeFile(join(tmp, `m${i}`), Buffer.from("cafebabe", "hex"));
+    for (let i = 0; i < 10; i++) await writeFile(join(tmp, `m${i}`), Buffer.from("cafebabe00000002", "hex"));
     let active = 0;
     let peak = 0;
     const exec = async (cmd: string) => {

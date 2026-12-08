@@ -155,6 +155,7 @@ def test_rpc_submit_status_cancel_resume(tmp_path):
 
 def test_test_sleep_kind_registered_only_with_jumuah_test(monkeypatch, tmp_path):
     import time
+
     from jumuah_engine.methods import default_registry
 
     monkeypatch.delenv("JUMUAH_TEST", raising=False)

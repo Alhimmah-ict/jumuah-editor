@@ -11,8 +11,8 @@ from pathlib import Path
 def _download(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="jumuah_engine download")
     ap.add_argument("--lock", required=True)
-    ap.add_argument("--os", required=True)
-    ap.add_argument("--backend", required=True)
+    ap.add_argument("--os", required=True, choices=["darwin-arm64", "win32-x64", "linux-x64"])
+    ap.add_argument("--backend", required=True, choices=["mlx", "cuda12", "cpu", "any"])
     ap.add_argument("--dest", required=True)
     ap.add_argument("--install-ffmpeg", action="store_true")
     try:

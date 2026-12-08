@@ -54,6 +54,17 @@ describe("SetupController", () => {
     expect(r.message).toContain("C:/a b");
   });
 
+  it("start when already ready does not re-provision", async () => {
+    let calls = 0;
+    const c = new SetupController(async () => {
+      calls++;
+      return { state: "ready", backend: "cpu", enginePath: "/e" };
+    }, () => {});
+    await c.start();
+    expect((await c.start()).phase).toBe("ready");
+    expect(calls).toBe(1);
+  });
+
   it("start while running shares one run", async () => {
     let calls = 0;
     const c = new SetupController(async () => {

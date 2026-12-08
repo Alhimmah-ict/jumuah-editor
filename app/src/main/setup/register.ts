@@ -30,7 +30,7 @@ function plannedBytes(lockFile: string, platform: Platform): number {
 }
 
 export interface SetupWiring {
-  getWindow: () => { webContents: { send(channel: string, ...args: unknown[]): void } } | null;
+  getWindow: () => { webContents: { send(channel: string, ...args: unknown[]): void; isDestroyed?(): boolean } } | null;
   obsStatus?: () => ObsStatus;
 }
 
@@ -55,11 +55,17 @@ export function registerSetup(w: SetupWiring): SetupController {
         now: () => new Date(),
         progress: onProgress,
         log: (m) => console.warn(`[setup] ${m}`),
+        // TODO(Stage 1 supervisor wiring): pass beforeSwap that stops EngineSupervisor
         resignTree: platform === "darwin" ? (dir) => resignTree(dir) : undefined,
       }),
     (state) => {
-      const win = w.getWindow();
-      if (win) emitEvent(win.webContents, "setup.progress", state);
+      try {
+        const win = w.getWindow();
+        if (!win || (win.webContents.isDestroyed?.() ?? false)) return;
+        emitEvent(win.webContents, "setup.progress", state);
+      } catch (e) {
+        console.warn(`[setup] could not send progress: ${String(e)}`);
+      }
     },
     STEPS.filter((s) => s !== "resign" || platform === "darwin"),
   );
@@ -68,11 +74,11 @@ export function registerSetup(w: SetupWiring): SetupController {
   // Long-running: the UI follows progress through the setup.progress event, so these resolve to the
   // state at the moment they were called and the final state arrives as an event.
   registerChannel("setup.start", z.undefined(), () => {
-    void controller.start();
+    controller.start().catch((e: unknown) => console.warn(`[setup] start failed: ${String(e)}`));
     return controller.status();
   });
   registerChannel("setup.retry", z.undefined(), () => {
-    void controller.retry();
+    controller.retry().catch((e: unknown) => console.warn(`[setup] retry failed: ${String(e)}`));
     return controller.status();
   });
   return controller;

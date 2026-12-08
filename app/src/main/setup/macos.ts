@@ -19,16 +19,23 @@ export interface ResignSummary {
   failed: string[];
 }
 
-const MAGICS = new Set(["feedfacf", "cffaedfe", "cafebabe", "bebafeca"]);
+const THIN = new Set(["feedfacf", "cffaedfe"]);
 const PARALLEL = 4;
 
+/** Fat binaries share the 0xcafebabe magic with Java class files; nfat_arch (1..30) tells them apart. */
 export function isMachO(buf: Uint8Array): boolean {
-  return buf.length >= 4 && MAGICS.has(Buffer.from(buf.subarray(0, 4)).toString("hex"));
+  if (buf.length < 4) return false;
+  const b = Buffer.from(buf.subarray(0, 8));
+  const magic = b.subarray(0, 4).toString("hex");
+  if (THIN.has(magic)) return true;
+  if (buf.length < 8) return false;
+  const n = magic === "cafebabe" ? b.readUInt32BE(4) : magic === "bebafeca" ? b.readUInt32LE(4) : 0;
+  return n >= 1 && n <= 30;
 }
 
 export const realExec: ExecFn = (cmd, args) =>
   new Promise((resolve) => {
-    execFile(cmd, args, { windowsHide: true, maxBuffer: 1 << 20 }, (err, _stdout, stderr) => {
+    execFile(cmd, args, { windowsHide: true, maxBuffer: 1 << 20, timeout: 60_000 }, (err, _stdout, stderr) => {
       const code = err ? (typeof err.code === "number" ? err.code : -1) : 0;
       resolve({ code, stderr: String(stderr || err?.message || "") });
     });
@@ -52,9 +59,9 @@ async function headIsMachO(file: string): Promise<boolean> {
   try {
     const h = await open(file, "r");
     try {
-      const buf = Buffer.alloc(4);
-      const { bytesRead } = await h.read(buf, 0, 4, 0);
-      return bytesRead === 4 && isMachO(buf);
+      const buf = Buffer.alloc(8);
+      const { bytesRead } = await h.read(buf, 0, 8, 0);
+      return isMachO(buf.subarray(0, bytesRead));
     } finally {
       await h.close();
     }

@@ -127,5 +127,11 @@ def test_cli_hash_mismatch_is_error(srv, tmp_path, capsys):
 
 def test_cli_no_matching_entries_is_error(srv, tmp_path, capsys):
     lock = _lock(tmp_path, [_entry(srv, "ffm.zip", srv.blobs["ffm.zip"])])
+    code, out = _run(_args(lock, tmp_path / "d", "linux-x64"), capsys)
+    assert code != 0 and "no downloads" in out["error"]
+
+
+def test_cli_rejects_unknown_os(srv, tmp_path, capsys):
+    lock = _lock(tmp_path, [_entry(srv, "ffm.zip", srv.blobs["ffm.zip"])])
     code, out = _run(_args(lock, tmp_path / "d", "unsupported"), capsys)
-    assert code != 0 and "unsupported" in out["error"]
+    assert code == 2 and "error" in out

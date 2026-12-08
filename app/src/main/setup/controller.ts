@@ -58,6 +58,7 @@ export class SetupController {
 
   /** Start (or resume) setup. A second call while running returns the same run. */
   start(): Promise<SetupState> {
+    if (this.state.phase === "ready") return Promise.resolve(this.state);
     this.running ??= this.execute().finally(() => {
       this.running = null;
     });
