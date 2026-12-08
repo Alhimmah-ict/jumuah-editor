@@ -146,7 +146,7 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: app
         run: |
-          BIN="release/linux-unpacked/jumuah-editor"
+          BIN="$PWD/release/linux-unpacked/jumuah-editor"
           xvfb-run -a "$BIN" &
           PID=$!
           sleep 10

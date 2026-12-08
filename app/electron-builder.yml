@@ -40,6 +40,7 @@ nsis:
   # per-user default: %LOCALAPPDATA%\Programs\Jumuah Editor
 linux:
   target: [AppImage, deb]
+  executableName: jumuah-editor
   category: AudioVideo
   extraResources:
     - from: build/linux/jumuah-editor.apparmor
