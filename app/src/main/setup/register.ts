@@ -1,0 +1,79 @@
+// Production wiring for first-run setup. Imports Electron, so unit tests must not import this module.
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+import { app } from "electron";
+import { z } from "zod";
+import type { ObsStatus } from "../guard/schedule";
+import { emitEvent, registerChannel } from "../ipc/handlers";
+import { appPaths, type Platform } from "../paths";
+import { SetupController } from "./controller";
+import { resignTree } from "./macos";
+import { preflight } from "./preflight";
+import { defaultPreflightDeps } from "./preflightDeps";
+import { STEPS, createSpawnRunner, provision, realFs, resolveUv } from "./provision";
+
+/** Task 15b supplies the real OBS status; until then OBS is treated as not configured. */
+export const NO_OBS: ObsStatus = { configured: false, connected: false, streaming: false, recording: false };
+
+/** Rough space for Python, dependencies and models on top of the ffmpeg download. */
+const BASE_BYTES = 3 * 1024 ** 3;
+
+function plannedBytes(lockFile: string, platform: Platform): number {
+  try {
+    const entries = JSON.parse(readFileSync(lockFile, "utf8")) as Array<{ size: number; platforms: string[] }>;
+    const key = `${platform}-${process.arch}`;
+    return BASE_BYTES + entries.filter((e) => e.platforms.includes(key)).reduce((n, e) => n + e.size, 0);
+  } catch {
+    return BASE_BYTES;
+  }
+}
+
+export interface SetupWiring {
+  getWindow: () => { webContents: { send(channel: string, ...args: unknown[]): void } } | null;
+  obsStatus?: () => ObsStatus;
+}
+
+export function registerSetup(w: SetupWiring): SetupController {
+  const platform = process.platform as Platform;
+  const paths = appPaths(platform, process.env, homedir());
+  const resourcesPath = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), "..");
+  const lock = path.join(resourcesPath, "locks", "ffmpeg.lock.json");
+
+  const controller = new SetupController(
+    (onProgress) =>
+      provision(app.getVersion(), {
+        platform,
+        paths,
+        resourcesPath,
+        uv: resolveUv(resourcesPath, platform, process.env),
+        runner: createSpawnRunner({ platform }),
+        fs: realFs,
+        preflight: () =>
+          preflight(defaultPreflightDeps(plannedBytes(lock, platform), paths.appData)),
+        obs: w.obsStatus ?? (() => NO_OBS),
+        now: () => new Date(),
+        progress: onProgress,
+        log: (m) => console.warn(`[setup] ${m}`),
+        resignTree: platform === "darwin" ? (dir) => resignTree(dir) : undefined,
+      }),
+    (state) => {
+      const win = w.getWindow();
+      if (win) emitEvent(win.webContents, "setup.progress", state);
+    },
+    STEPS.filter((s) => s !== "resign" || platform === "darwin"),
+  );
+
+  registerChannel("setup.status", z.undefined(), () => controller.status());
+  // Long-running: the UI follows progress through the setup.progress event, so these resolve to the
+  // state at the moment they were called and the final state arrives as an event.
+  registerChannel("setup.start", z.undefined(), () => {
+    void controller.start();
+    return controller.status();
+  });
+  registerChannel("setup.retry", z.undefined(), () => {
+    void controller.retry();
+    return controller.status();
+  });
+  return controller;
+}

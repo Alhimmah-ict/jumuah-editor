@@ -4,6 +4,7 @@ import { constants as osConstants, setPriority as osSetPriority } from "node:os"
 import { posix, win32 } from "node:path";
 import { blockReason, type BlockReason, type ObsStatus } from "../guard/schedule";
 import { uvBinary, type AppPaths, type Platform } from "../paths";
+import type { ResignSummary } from "./macos";
 import type { PreflightResult } from "./preflight";
 
 /*
@@ -80,8 +81,8 @@ export interface ProvisionDeps {
    * throws, the flip is aborted: the live dir and current.json are untouched and `.new` is kept for resume.
    */
   beforeSwap?: () => Promise<void>;
-  /** macOS only (Task 11b). */
-  resignTree?: (dir: string) => Promise<void>;
+  /** macOS only: re-sign the engine dir and the ffmpeg dir; any `failed` entry fails the step. */
+  resignTree?: (dir: string) => Promise<ResignSummary>;
 }
 
 const REALFS: ProvisionFs = {
@@ -156,6 +157,7 @@ interface State {
   done: StepName[];
   python?: string;
   backend?: string;
+  os?: string;
 }
 
 class StepError extends Error {
@@ -385,6 +387,12 @@ export async function provision(version: string, deps: ProvisionDeps): Promise<P
       }
       if (!backend) throw new StepError("hwprobe", "hwprobe: empty backend");
       st.backend = backend;
+      try {
+        const j = JSON.parse(out) as { os?: unknown };
+        if (typeof j.os === "string" && j.os) st.os = j.os;
+      } catch {
+        /* plain-text probe: fall back to platform-arch below */
+      }
     },
     deps: async () => {
       await fs.mkdir(buildDir, { recursive: true });
@@ -400,11 +408,19 @@ export async function provision(version: string, deps: ProvisionDeps): Promise<P
     },
     ffmpeg: async () => {
       await fs.mkdir(paths.ffmpegDir, { recursive: true });
-      await py("ffmpeg", ["-m", "jumuah_engine", "download", "--lock", lock, "--dest", paths.ffmpegDir]);
-      await py("ffmpeg", ["-m", "jumuah_engine", "install-ffmpeg", "--lock", lock, "--dir", paths.ffmpegDir]);
+      const os = st.os ?? `${platform}-${process.arch}`;
+      await py("ffmpeg", [
+        "-m", "jumuah_engine", "download", "--lock", lock, "--os", os, "--backend", st.backend!,
+        "--dest", paths.ffmpegDir, "--install-ffmpeg",
+      ]);
     },
     resign: async () => {
-      if (platform === "darwin" && deps.resignTree) await deps.resignTree(buildDir);
+      if (platform !== "darwin" || !deps.resignTree) return;
+      const failed: string[] = [];
+      for (const dir of [buildDir, paths.ffmpegDir]) failed.push(...(await deps.resignTree(dir)).failed);
+      if (failed.length) {
+        throw new StepError("resign", `resign failed: could not sign ${failed.slice(0, 5).join(", ")}${failed.length > 5 ? ` and ${failed.length - 5} more` : ""}`);
+      }
     },
     selftest: async () => {
       await py("selftest", ["-m", "jumuah_engine", "--selftest"]);
@@ -479,7 +495,12 @@ function parseState(v: unknown): State | null {
   if (!Array.isArray(o.done) || !o.done.every((d) => (STEPS as readonly unknown[]).includes(d))) return null;
   if (o.python !== undefined && typeof o.python !== "string") return null;
   if (o.backend !== undefined && typeof o.backend !== "string") return null;
-  return { done: o.done as StepName[], python: o.python as string | undefined, backend: o.backend as string | undefined };
+  return {
+    done: o.done as StepName[],
+    python: o.python as string | undefined,
+    backend: o.backend as string | undefined,
+    os: typeof o.os === "string" ? o.os : undefined,
+  };
 }
 
 function parseOk(v: unknown): { backend: string; python: string } | null {

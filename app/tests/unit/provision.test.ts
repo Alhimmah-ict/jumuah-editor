@@ -15,6 +15,7 @@ import {
 } from "../../src/main/setup/provision";
 
 const platform = process.platform as Platform;
+const hostPlatform = platform;
 const OK_OBS = { configured: true, connected: true, streaming: false, recording: false };
 // A Wednesday, outside the Friday window.
 const NOW = new Date("2026-12-09T10:00:00Z");
@@ -44,7 +45,10 @@ function harness(opts: {
   obs?: () => typeof OK_OBS;
   isPolicyBlock?: ProvisionDeps["isPolicyBlock"];
   version?: string;
+  platform?: Platform;
+  resignTree?: ProvisionDeps["resignTree"];
 } = {}): Harness {
+  const platform = opts.platform ?? hostPlatform;
   const paths = appPaths(platform, { LOCALAPPDATA: join(tmp, "Local App") }, join(tmp, "home dir"));
   const resources = join(tmp, "res ources");
   const uv = join(resources, "bin", "uv");
@@ -56,8 +60,8 @@ function harness(opts: {
     calls.push(spec);
     if (opts.fail?.(spec)) return { code: 1, stdout: "", stderr: "boom" };
     if (spec.args[0] === "export") await writeFile(spec.args[spec.args.length - 1]!, "# reqs");
-    if (spec.args.includes("install-ffmpeg")) {
-      const dir = spec.args[spec.args.indexOf("--dir") + 1]!;
+    if (spec.args.includes("--install-ffmpeg")) {
+      const dir = spec.args[spec.args.indexOf("--dest") + 1]!;
       await mkdir(dir, { recursive: true });
       await writeFile(join(dir, "paths.json"), "{}");
     }
@@ -68,7 +72,7 @@ function harness(opts: {
       return { code: 0, stdout: `${python}\n`, stderr: "" };
     }
     if (spec.args.some((a) => a.endsWith("hwprobe.py"))) {
-      return { code: 0, stdout: JSON.stringify({ backend: opts.backend ?? "cpu" }), stderr: "" };
+      return { code: 0, stdout: JSON.stringify({ backend: opts.backend ?? "cpu", os: "win32-x64" }), stderr: "" };
     }
     return { code: 0, stdout: "", stderr: "" };
   };
@@ -100,6 +104,7 @@ function harness(opts: {
     now: () => NOW,
     progress: () => {},
     isPolicyBlock: opts.isPolicyBlock,
+    resignTree: opts.resignTree,
   };
   return { deps, calls, renames, engineRoot: paths.engineRoot, ffmpegDir: paths.ffmpegDir, resources, python, hooks };
 }
@@ -112,22 +117,20 @@ describe("provision", () => {
     const r = await provision("1.0.0", h.deps);
     expect(r.state).toBe("ready");
     const engineDir = join(h.engineRoot, "engine-1.0.0");
-    const [find, install, probe, exp, pip, download, installFfmpeg, selftest] = [
+    const [find, install, probe, exp, pip, download, selftest] = [
       h.calls.find((c) => c.args[0] === "python" && c.args[1] === "find")!,
       h.calls.find((c) => c.args[0] === "python" && c.args[1] === "install")!,
       h.calls.find((c) => c.args.some((a) => a.endsWith("hwprobe.py")))!,
       h.calls.find((c) => c.args[0] === "export")!,
       h.calls.find((c) => c.args[0] === "pip")!,
       h.calls.find((c) => c.args.includes("download"))!,
-      h.calls.find((c) => c.args.includes("install-ffmpeg"))!,
       h.calls.find((c) => c.args.includes("--selftest"))!,
     ];
     expect(h.calls.indexOf(install)).toBeLessThan(h.calls.indexOf(probe));
     expect(h.calls.indexOf(probe)).toBeLessThan(h.calls.indexOf(exp));
     expect(h.calls.indexOf(exp)).toBeLessThan(h.calls.indexOf(pip));
     expect(h.calls.indexOf(pip)).toBeLessThan(h.calls.indexOf(download));
-    expect(h.calls.indexOf(download)).toBeLessThan(h.calls.indexOf(installFfmpeg));
-    expect(h.calls.indexOf(installFfmpeg)).toBeLessThan(h.calls.indexOf(selftest));
+    expect(h.calls.indexOf(download)).toBeLessThan(h.calls.indexOf(selftest));
     expect(find.args.slice(0, 2)).toEqual(["python", "find"]);
 
     expect(install.cmd).toBe(h.deps.uv);
@@ -152,14 +155,16 @@ describe("provision", () => {
     expect(h.calls.some((c) => c.args.includes("venv") || c.args.includes("sync"))).toBe(false);
 
     const pyPath = `${join(h.resources, "engine", "src")}${delimiter}${join(engineDir, "deps")}`;
-    for (const c of [download, installFfmpeg, selftest]) {
+    for (const c of [download, selftest]) {
       expect(c.cmd).toBe(h.python);
       expect(c.env.PYTHONPATH).toBe(pyPath);
       expect(c.env.PYTHONIOENCODING).toBe("utf-8");
       expect(c.env.PYTHONUNBUFFERED).toBe("1");
     }
-    expect(download.args.slice(0, 4)).toEqual(["-m", "jumuah_engine", "download", "--lock"]);
-    expect(download.args[4]).toBe(join(h.resources, "locks", "ffmpeg.lock.json"));
+    expect(download.args).toEqual([
+      "-m", "jumuah_engine", "download", "--lock", join(h.resources, "locks", "ffmpeg.lock.json"),
+      "--os", "win32-x64", "--backend", "cpu", "--dest", h.ffmpegDir, "--install-ffmpeg",
+    ]);
     expect(selftest.args).toEqual(["-m", "jumuah_engine", "--selftest"]);
     expect(h.calls.every((c) => c.lowPriority)).toBe(true);
 
@@ -341,7 +346,32 @@ describe("provision", () => {
   it("step5 is the only place the engine CLI is used before selftest", async () => {
     const h = harness();
     await provision("1.0.0", h.deps);
-    expect(h.calls.filter(STEP5).map((c) => c.args[2])).toEqual(["download", "install-ffmpeg", "--selftest"]);
+    expect(h.calls.filter(STEP5).map((c) => c.args[2])).toEqual(["download", "--selftest"]);
+  });
+});
+
+describe("macOS re-sign step", () => {
+  const summary = (failed: string[]) => ({ checked: 2, resigned: failed.length ? 0 : 1, failed });
+
+  it("re-signs the engine dir and the ffmpeg dir after ffmpeg, before selftest", async () => {
+    const dirs: string[] = [];
+    const h = harness({ platform: "darwin", resignTree: async (d) => (dirs.push(d), summary([])) });
+    const r = await provision("1.0.0", h.deps);
+    expect(r.state).toBe("ready");
+    expect(dirs).toEqual([`${h.engineRoot}/engine-1.0.0`, h.ffmpegDir]);
+  });
+
+  it("any failed entry fails the step and the selftest never runs", async () => {
+    const h = harness({ platform: "darwin", resignTree: async (d) => summary(d.includes("ffmpeg") ? ["/x/ffmpeg"] : []) });
+    await expect(provision("1.0.0", h.deps)).rejects.toThrow(/resign.*[/]x[/]ffmpeg/);
+    expect(h.calls.some((c) => c.args.includes("--selftest"))).toBe(false);
+  });
+
+  it("is skipped on other platforms", async () => {
+    let n = 0;
+    const h = harness({ resignTree: async () => (n++, summary([])) });
+    await provision("1.0.0", h.deps);
+    expect(n).toBe(0);
   });
 });
 

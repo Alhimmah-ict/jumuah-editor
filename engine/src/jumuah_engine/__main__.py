@@ -2,14 +2,51 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
+from pathlib import Path
+
+
+def _download(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="jumuah_engine download")
+    ap.add_argument("--lock", required=True)
+    ap.add_argument("--os", required=True)
+    ap.add_argument("--backend", required=True)
+    ap.add_argument("--dest", required=True)
+    ap.add_argument("--install-ffmpeg", action="store_true")
+    try:
+        a = ap.parse_args(argv)
+    except SystemExit:
+        print(json.dumps({"error": "invalid arguments"}))
+        return 2
+    try:
+        from . import downloads, ffmpeg_tools
+
+        entries = json.loads(Path(a.lock).read_text(encoding="utf-8"))
+        chosen = downloads.select(entries, a.os, a.backend)
+        if not chosen:
+            raise RuntimeError(f"no downloads for platform {a.os!r} and backend {a.backend!r}")
+        dest = Path(a.dest)
+        installed = []
+        for e in chosen:
+            archive = downloads.download(e, dest)
+            if a.install_ffmpeg and e["kind"] == "ffmpeg":
+                ffmpeg_tools.install(archive, e["archive"], dest, require_both=False)
+            installed.append(archive.name)
+        if a.install_ffmpeg:
+            ffmpeg_tools.load_paths(dest)  # both ffmpeg and ffprobe must be recorded
+        print(json.dumps({"installed": installed}))
+        return 0
+    except Exception as e:  # noqa: BLE001 - reported as JSON for the app
+        print(json.dumps({"error": f"{type(e).__name__}: {e}"}))
+        return 1
 
 
 def main(argv: list[str]) -> int:
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
-    sys.stdin.reconfigure(encoding="utf-8")
-    sys.stderr.reconfigure(encoding="utf-8")
+    for stream, kw in ((sys.stdout, {"newline": "\n"}), (sys.stdin, {}), (sys.stderr, {})):
+        if hasattr(stream, "reconfigure"):  # absent when captured (tests)
+            stream.reconfigure(encoding="utf-8", **kw)
     from .methods import default_registry, selftest
     from .rpc import Server
 
@@ -23,6 +60,8 @@ def main(argv: list[str]) -> int:
         server.registry = default_registry(notify=server.notify)
         server.serve()
         return 0
+    if cmd == "download":
+        return _download(argv[1:])
     print(f"unknown command: {cmd}", file=sys.stderr)
     return 2
 

@@ -3,6 +3,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { installIpc, registerChannel } from "./ipc/handlers";
+import { registerSetup } from "./setup/register";
 
 const APP_SCHEME = "app";
 const APP_ORIGIN = `${APP_SCHEME}://app`; // used for the initial load URL
@@ -19,6 +20,7 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 registerChannel("app.version", z.undefined(), () => app.getVersion());
+registerSetup({ getWindow: () => mainWindow });
 
 function isOwnOrigin(url: string): boolean {
   try {
