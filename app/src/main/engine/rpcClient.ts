@@ -27,6 +27,8 @@ export interface RpcClientOptions {
   maxLineLength?: number;
   /** Receives stdout lines that are not JSON (not protocol frames). */
   onNonJson?: (line: string) => void;
+  /** Called after the client closed itself because the stream is unusable (oversize line). The owner must kill the engine. */
+  onFatal?: (err: Error) => void;
 }
 
 /** JSON-RPC 2.0 client over line-delimited UTF-8 JSON (one object per line). */
@@ -37,6 +39,7 @@ export class RpcClient {
   private closed = false;
 
   private readonly onNonJson?: (line: string) => void;
+  private readonly onFatal?: (err: Error) => void;
 
   constructor(
     private readonly stdin: Writable,
@@ -45,6 +48,7 @@ export class RpcClient {
   ) {
     const maxLine = opts.maxLineLength ?? 64 * 1024 * 1024;
     this.onNonJson = opts.onNonJson;
+    this.onFatal = opts.onFatal;
     const decoder = new StringDecoder("utf8");
     let buf = "";
     stdout.on("data", (chunk: Buffer | string) => {
@@ -58,7 +62,9 @@ export class RpcClient {
       }
       if (buf.length > maxLine) {
         buf = "";
-        this.close(new EngineExited("engine line exceeded maximum length"));
+        const err = new EngineExited("engine line exceeded maximum length");
+        this.close(err);
+        this.onFatal?.(err);
       }
     });
     stdout.on("close", () => this.close(new EngineExited("engine stdout closed")));
@@ -73,22 +79,37 @@ export class RpcClient {
   }
 
   private onLine(line: string): void {
-    let msg: { id?: number | null; method?: string; params?: unknown; result?: unknown; error?: { code: number; message: string; data?: unknown } };
+    type Frame = { id?: unknown; method?: unknown; params?: unknown; result?: unknown; error?: unknown };
+    let parsed: unknown;
     try {
-      msg = JSON.parse(line);
+      parsed = JSON.parse(line);
     } catch {
       this.onNonJson?.(line);
       return; // not a protocol frame
     }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      this.onNonJson?.(line); // valid JSON but not a frame (null, 123, "x", [])
+      return;
+    }
+    const msg = parsed as Frame;
     if (typeof msg.method === "string" && msg.id === undefined) {
-      for (const h of this.handlers) h(msg.method, msg.params);
+      for (const h of this.handlers) {
+        try {
+          h(msg.method, msg.params);
+        } catch {
+          // a faulty subscriber must not break the stream
+        }
+      }
       return;
     }
     if (typeof msg.id !== "number") return;
     const p = this.pending.get(msg.id);
     if (!p) return;
     this.pending.delete(msg.id);
-    if (msg.error) p.reject(new RpcError(msg.error.message, msg.error.code, msg.error.data));
+    if (msg.error !== undefined && msg.error !== null) {
+      const e = (typeof msg.error === "object" ? msg.error : {}) as { code?: unknown; message?: unknown; data?: unknown };
+      p.reject(new RpcError(String(e.message ?? "rpc error"), typeof e.code === "number" ? e.code : -32000, e.data));
+    }
     else p.resolve(msg.result);
   }
 

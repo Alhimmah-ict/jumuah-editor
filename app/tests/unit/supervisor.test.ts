@@ -177,7 +177,53 @@ describe("EngineSupervisor", () => {
   });
 });
 
+describe("supervisor robustness", () => {
+  it("kills the engine on an oversize line and restarts it", async () => {
+    const { s, lines } = make({}, { maxLineLength: 1000 });
+    await s.start();
+    const restarted = once(s, "restarted");
+    const p = s.client.call("flood").catch((e: Error) => e);
+    expect(((await p) as Error).message).toContain("maximum length");
+    await restarted;
+    expect(lines().filter((l) => l === "START")).toHaveLength(2);
+    expect(await s.client.call("echo")).toEqual({ echo: null });
+  });
+
+  it("rejects pending calls after exit even if a grandchild keeps stdout open", async () => {
+    const { s } = make({}, { exitGraceMs: 100 });
+    await s.start();
+    const t0 = Date.now();
+    const p = s.client.call("hang").catch((e: Error) => e);
+    s.client.notify("leak");
+    expect(((await p) as Error).name).toBe("EngineExited");
+    expect(Date.now() - t0).toBeLessThan(2500); // well before the grandchild's 3 s
+  });
+
+  it("calling start() twice does not double-spawn", async () => {
+    const { s, lines } = make({}, { backoffMs: [100] });
+    await s.start();
+    const crashed = once(s, "crashed");
+    s.client.notify("crash");
+    await crashed; // restart timer pending
+    await s.start();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(lines().filter((l) => l === "START")).toHaveLength(2); // initial + the explicit start, no timer spawn
+    await s.stop();
+  });
+});
+
 describe("RpcClient framing", () => {
+  it("treats valid-JSON non-object lines as stray lines", async () => {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const stray: string[] = [];
+    const c = new RpcClient(stdin, stdout, { onNonJson: (l) => stray.push(l) });
+    const p = c.call("x");
+    stdout.write('null\n123\n"x"\n[]\n{"jsonrpc":"2.0","id":1,"result":7}\n');
+    expect(await p).toBe(7);
+    expect(stray).toEqual(["null", "123", '"x"', "[]"]);
+  });
+
   it("handles lines split across chunks and multibyte characters split mid-sequence", async () => {
     const stdin = new PassThrough();
     const stdout = new PassThrough();

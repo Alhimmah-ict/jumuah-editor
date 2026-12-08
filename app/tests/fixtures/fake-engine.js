@@ -12,6 +12,13 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
   const msg = JSON.parse(line);
   log(msg.method);
   if (msg.method === "crash") process.exit(3);
+  if (msg.method === "leak") {
+    // a grandchild inherits our stdout, then we exit: the pipe stays open after exit
+    require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(()=>{},3000)"], { stdio: ["ignore", "inherit", "ignore"], windowsHide: true });
+    setTimeout(() => process.exit(4), 100);
+    return;
+  }
+  if (msg.method === "flood") return process.stdout.write("x".repeat(5000));
   if (msg.id === undefined || msg.method === "hang") return;
   if (msg.method === "jobs.resume_all" && process.env.FAKE_RESUME_ERROR === "1")
     return send({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "resume broke", data: { type: "OSError" } } });

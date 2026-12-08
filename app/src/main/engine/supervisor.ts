@@ -24,6 +24,11 @@ export interface SupervisorOptions {
   windowMs?: number;
   /** Time allowed for the initial `jobs.resume_all` after a (re)start. Default 30 s. */
   startupTimeoutMs?: number;
+  /** After the engine process exits, how long to wait for its stdio to close before failing pending calls
+   *  (a grandchild such as ffmpeg may hold the pipes open). Default 2 s. */
+  exitGraceMs?: number;
+  /** Max engine stdout line length; default 64 MB. An oversize line kills the engine. */
+  maxLineLength?: number;
   /** Engine stderr and non-protocol stdout lines, plus supervisor diagnostics. */
   onStderr?: (text: string) => void;
 }
@@ -68,6 +73,8 @@ export class EngineSupervisor extends EventEmitter {
 
   async start(): Promise<void> {
     this.stopping = false;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
     this.failed = false;
     this.crashTimes = [];
     await this.spawnEngine();
@@ -75,6 +82,7 @@ export class EngineSupervisor extends EventEmitter {
 
   private async spawnEngine(): Promise<ChildProcess> {
     const o = this.opts;
+    this.rpc?.close(new EngineExited("engine replaced"));
     const child = spawn(o.pythonPath, o.args ?? ["-m", "jumuah_engine", "serve"], {
       cwd: o.cwd,
       shell: false,
@@ -90,7 +98,12 @@ export class EngineSupervisor extends EventEmitter {
       },
     });
     const rpc = new RpcClient(child.stdin!, child.stdout!, {
+      maxLineLength: o.maxLineLength,
       onNonJson: (line) => o.onStderr?.(line + "\n"),
+      onFatal: (err) => {
+        o.onStderr?.(`${err.message}; killing engine\n`);
+        child.kill(); // the normal exit/crash/restart path takes over
+      },
     });
     rpc.onNotification((m, p) => this.handlers.forEach((h) => h(m, p)));
     child.stderr!.on("data", (d: Buffer) => o.onStderr?.(d.toString("utf8")));
@@ -98,6 +111,7 @@ export class EngineSupervisor extends EventEmitter {
     this.rpc = rpc;
 
     let dead = false; // `error` (spawn failure) and `exit` must not both trigger the crash path
+    let grace: NodeJS.Timeout | undefined;
     const died = (code: number | null, signal: NodeJS.Signals | null) => {
       if (dead) return;
       dead = true;
@@ -111,8 +125,15 @@ export class EngineSupervisor extends EventEmitter {
         died(null, null);
       }
     });
-    child.on("exit", (code, signal) => died(code, signal));
-    child.on("close", () => rpc.close(new EngineExited("engine stdio closed")));
+    child.on("exit", (code, signal) => {
+      // stdio may stay open if a grandchild inherited the pipes; do not hang pending calls on it
+      grace = setTimeout(() => rpc.close(new EngineExited("engine exited")), o.exitGraceMs ?? 2000);
+      died(code, signal);
+    });
+    child.on("close", () => {
+      clearTimeout(grace);
+      rpc.close(new EngineExited("engine stdio closed"));
+    });
 
     await this.resume(rpc);
     return child;
