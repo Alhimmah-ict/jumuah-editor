@@ -10,7 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import __version__, ffmpeg_tools
+from . import __version__, ffmpeg_tools, obs
 from .jobs import Handler, JobStore, Runner
 from .projects import Library
 
@@ -175,4 +175,68 @@ def default_registry(
     reg.update(jobs_registry(notify or (lambda m, p: None), handlers, data_dir))
     reg.update(projects_registry(data_dir))
     reg.update(ffmpeg_registry(data_dir))
+    reg.update(obs_registry(notify or (lambda m, p: None), data_dir))
     return reg
+
+
+def obs_registry(
+    notify: Callable[[str, dict[str, Any]], None],
+    data_dir: str | Path | None = None,
+    probe: Callable[[Path], float] | None = None,
+    settle_s: float = 5.0,
+) -> dict[str, Callable[..., Any]]:
+    """obs.* RPC methods. The OBS password arrives only as secrets["obs_password"].
+
+    obs.scan is the engine's only path input here: `folders` is the list of recording
+    folders from main's settings and `folder_index` picks one. Main validates that list
+    (Task 15b); the engine never accepts a free-form path for scanning. `known_keys`
+    (content keys of existing projects) lets already-imported files be skipped."""
+    state: dict[str, Any] = {}
+    lock = threading.Lock()
+    base_probe = probe or make_probe(data_dir)
+
+    def connect(host: str = "localhost", port: int = 4455,
+                secrets: dict[str, str] | None = None) -> dict[str, Any]:
+        password = secrets.get("obs_password") if isinstance(secrets, dict) else None
+        with lock:
+            old = state.pop("client", None)
+            if old is not None:
+                old.disconnect()
+            client = obs.ObsClient(host, port, notify=notify, probe=base_probe,
+                                   settle_s=settle_s)
+            client.connect(password)  # ValueError if empty; ObsError on failure
+            state["client"] = client
+        return {"ok": True}
+
+    def disconnect() -> dict[str, Any]:
+        with lock:
+            client = state.pop("client", None)
+        if client is not None:
+            client.disconnect()
+        return {"ok": True}
+
+    def _client() -> obs.ObsClient | None:
+        with lock:
+            return state.get("client")
+
+    def status() -> dict[str, bool]:
+        c = _client()
+        return c.status() if c else {"connected": False, "streaming": False,
+                                     "recording": False}
+
+    def check_settings() -> dict[str, Any]:
+        c = _client()
+        if c is None:
+            raise obs.ObsError("not connected to OBS")
+        return c.check_settings()
+
+    def scan(folder_index: int, folders: list[str],
+             known_keys: list[str] | None = None) -> list[str]:
+        if (not isinstance(folder_index, int) or isinstance(folder_index, bool)
+                or not isinstance(folders, list) or not 0 <= folder_index < len(folders)):
+            raise ValueError("folder_index out of range")
+        found = obs.scan_unprocessed(folders[folder_index], set(known_keys or ()), base_probe)
+        return [str(p) for p in found]
+
+    return {"obs.connect": connect, "obs.disconnect": disconnect, "obs.status": status,
+            "obs.check_settings": check_settings, "obs.scan": scan}
