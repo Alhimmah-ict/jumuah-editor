@@ -41,20 +41,20 @@ class ObsError(Exception):
 
 
 def validate_recording(path: str | Path, ffprobe: Probe, delay_s: float = 5.0,
-                       sleep: Callable[[float], None] = time.sleep) -> bool:
-    """True when the file has a duration > 0 and two probes `delay_s` apart agree on
-    both size and duration (i.e. OBS has finished writing it). `ffprobe` is a
+                       sleep: Callable[[float], None] = time.sleep) -> float | None:
+    """The duration (> 0) when the file has one and two probes `delay_s` apart agree on
+    both size and duration (i.e. OBS has finished writing it); else None. `ffprobe` is a
     Path -> duration-seconds callable."""
     p = Path(path)
     try:
         size1, dur1 = p.stat().st_size, ffprobe(p)
         if not dur1 > 0:
-            return False
+            return None
         sleep(delay_s)
         size2, dur2 = p.stat().st_size, ffprobe(p)
     except Exception:  # noqa: BLE001 - unreadable/partial file is simply not valid yet
-        return False
-    return size1 == size2 and dur1 == dur2
+        return None
+    return dur1 if size1 == size2 and dur1 == dur2 else None
 
 
 def scan_unprocessed(folder: str | Path, known_keys: set[str], probe: Probe) -> list[Path]:
@@ -88,6 +88,7 @@ class ObsClient:
         self._req: Any = None
         self._ev: Any = None
         self._lock = threading.Lock()
+        self._gen = 0  # bumped by disconnect(); announcements from an older connection are dropped
 
     # -- connection -------------------------------------------------------------
     def connect(self, password: str | None) -> None:
@@ -117,6 +118,7 @@ class ObsClient:
                 pass
 
     def disconnect(self) -> None:
+        self._gen += 1
         with self._lock:
             req, ev, self._req, self._ev = self._req, self._ev, None, None
         self._close(req)
@@ -171,17 +173,19 @@ class ObsClient:
             return
         path = getattr(data, "output_path", None)
         if path:
-            threading.Thread(target=self._announce, args=(path,), daemon=True).start()
+            threading.Thread(target=self._announce, args=(path, self._gen), daemon=True).start()
 
-    def _announce(self, path: str) -> None:
+    def _announce(self, path: str, gen: int) -> None:
         try:
             probe = self._probe
             if probe is None:
                 raise RuntimeError("ffprobe not configured")
-            if validate_recording(path, probe, self._settle_s):
-                self._notify("obs.recording_ready",
-                             {"path": path, "duration_s": probe(Path(path))})
+            dur = validate_recording(path, probe, self._settle_s)
+            if dur is not None:
+                if gen == self._gen:
+                    self._notify("obs.recording_ready", {"path": path, "duration_s": dur})
                 return
         except Exception:  # noqa: BLE001, S110
             pass
-        self._notify("obs.recording_invalid", {"path": path})
+        if gen == self._gen:
+            self._notify("obs.recording_invalid", {"path": path})

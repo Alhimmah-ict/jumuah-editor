@@ -100,10 +100,10 @@ class FakeObs:
                     self.password):
                 conn.close(4009, "Authentication failed.")
                 return
-            conn.send(json.dumps({"op": 2, "d": {"negotiatedRpcVersion": 1}}))
             if ident["d"].get("eventSubscriptions", 0) & OUTPUTS_SUB:
                 with self._lock:
                     self._subscribed.append(conn)
+            conn.send(json.dumps({"op": 2, "d": {"negotiatedRpcVersion": 1}}))
             for raw in conn:
                 msg = json.loads(raw)
                 if msg.get("op") == 6:

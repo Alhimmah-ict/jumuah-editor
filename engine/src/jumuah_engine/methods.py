@@ -190,7 +190,10 @@ def obs_registry(
     obs.scan is the engine's only path input here: `folders` is the list of recording
     folders from main's settings and `folder_index` picks one. Main validates that list
     (Task 15b); the engine never accepts a free-form path for scanning. `known_keys`
-    (content keys of existing projects) lets already-imported files be skipped."""
+    (content keys of existing projects) lets already-imported files be skipped.
+
+    obs.connect sends the password to whatever `host`/`port` it is given, so main must
+    validate them (Task 15b) before calling."""
     state: dict[str, Any] = {}
     lock = threading.Lock()
     base_probe = probe or make_probe(data_dir)
@@ -198,6 +201,8 @@ def obs_registry(
     def connect(host: str = "localhost", port: int = 4455,
                 secrets: dict[str, str] | None = None) -> dict[str, Any]:
         password = secrets.get("obs_password") if isinstance(secrets, dict) else None
+        # The lock is deliberately held across the network connect: it serializes
+        # connect/disconnect so two racing obs.connect calls cannot leak a client.
         with lock:
             old = state.pop("client", None)
             if old is not None:
