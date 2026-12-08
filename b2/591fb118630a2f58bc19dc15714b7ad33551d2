@@ -1,0 +1,30 @@
+app/src/main/setup/osVersion.ts
+  s_1dd5fd9a3d50c1::t_8b707859c9e5b5 1-23
+app/tests/unit/preflight.test.ts
+  s_1dd5fd9a3d50c1::t_88dec5f333e5dc 19-23
+  s_1dd5fd9a3d50c1::t_8407b2da8bc060 26
+  s_1dd5fd9a3d50c1::t_176efab992ab01 38
+  s_1dd5fd9a3d50c1::t_b83563068a0d82 1-18,24-25,27-37,39-96
+app/src/main/setup/preflight.ts
+  s_1dd5fd9a3d50c1::t_8b707859c9e5b5 1-101
+app/src/main/paths.ts
+  s_1dd5fd9a3d50c1::t_8b707859c9e5b5 1-49
+app/src/main/setup/preflightDeps.ts
+  s_1dd5fd9a3d50c1::t_8b707859c9e5b5 1-45
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b2591fb118630a2f58bc19dc15714b7ad33551d2",
+  "prompts": {},
+  "sessions": {
+    "s_1dd5fd9a3d50c1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "958a9899-5cf1-47f1-8772-b3c6e08b3e38",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Dawah <ict@alhimmah.nl>"
+    }
+  }
+}
