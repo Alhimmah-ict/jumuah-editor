@@ -180,8 +180,11 @@ describe("settings", () => {
 
 describe("roots", () => {
   it("relative roots are ignored", async () => {
-    // a drive-relative path stays absolute across Windows drives (CI: temp on C:, cwd on D:), so use a fixed relative one
-    const rel = path.join("some", path.basename(root));
+    // a true relative path to a real directory: resolving it against cwd would succeed, so only an explicit
+    // "ignore relative roots" check yields 403. On Windows with temp and cwd on different drives path.relative
+    // returns an absolute path; then no true relative path exists, so fall back to a fixed one.
+    const real = path.relative(process.cwd(), root);
+    const rel = path.isAbsolute(real) ? path.join("some", path.basename(root)) : real;
     expect((await handleMediaRequest(req(), ok(file), () => [rel])).status).toBe(403);
   });
   it.skipIf(process.platform !== "win32")("case-variant drive letter matches (win32)", async () => {
