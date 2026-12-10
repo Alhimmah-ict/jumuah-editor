@@ -40,7 +40,7 @@ name = "jumuah-engine"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "obsws-python" },
+    { name = "websocket-client" },
 ]
 
 [package.dev-dependencies]
@@ -51,7 +51,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "obsws-python" }]
+requires-dist = [{ name = "websocket-client" }]
 provides-extras = ["mlx", "cuda12", "cpu"]
 
 [package.metadata.requires-dev]
@@ -59,17 +59,6 @@ dev = [
     { name = "pytest" },
     { name = "ruff" },
     { name = "websockets" },
-]
-
-[[package]]
-name = "obsws-python"
-version = "1.8.1"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "websocket-client" },
-]
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/aa/ba/0bafc1bdb5502e0ea5004d1d1eb0a1c3b4700edd1edb156075c9223a3088/obsws_python-1.8.1-py3-none-any.whl", hash = "sha256:dbdba02b8641ac3f30bff16107c1bba11c6e5b6884ae85698038f0d593baaf6c", size = 31266, upload-time = "2026-10-31T06:43:07.242Z" },
 ]
 
 [[package]]

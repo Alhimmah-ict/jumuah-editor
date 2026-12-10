@@ -32,6 +32,9 @@ class FakeObs:
         self.record_directory = record_directory
         self.profile_params = profile_params or {}
         self.requests: list[str] = []
+        self.require_auth = True
+        self.hang_on: str | None = None  # never answer this request type
+        self._conns: list[Any] = []
         self._subscribed: list[Any] = []
         self._lock = threading.Lock()
         self._server = serve(self._handle, "127.0.0.1", 0)
@@ -90,14 +93,26 @@ class FakeObs:
                                "requestStatus": {"result": True, "code": 100},
                                "responseData": data}}
 
+    def drop_connections(self) -> None:
+        with self._lock:
+            conns = list(self._conns)
+        for c in conns:
+            try:
+                c.close()
+            except Exception:  # noqa: BLE001, S110
+                pass
+
     def _handle(self, conn: Any) -> None:
-        conn.send(json.dumps({"op": 0, "d": {
-            "obsWebSocketVersion": "5.5.0", "rpcVersion": 1,
-            "authentication": {"challenge": CHALLENGE, "salt": SALT}}}))
+        with self._lock:
+            self._conns.append(conn)
+        hello: dict[str, Any] = {"obsWebSocketVersion": "5.5.0", "rpcVersion": 1}
+        if self.require_auth:
+            hello["authentication"] = {"challenge": CHALLENGE, "salt": SALT}
+        conn.send(json.dumps({"op": 0, "d": hello}))
         try:
             ident = json.loads(conn.recv())
-            if ident.get("op") != 1 or ident["d"].get("authentication") != expected_auth(
-                    self.password):
+            if ident.get("op") != 1 or (self.require_auth and ident["d"].get(
+                    "authentication") != expected_auth(self.password)):
                 conn.close(4009, "Authentication failed.")
                 return
             if ident["d"].get("eventSubscriptions", 0) & OUTPUTS_SUB:
@@ -106,11 +121,13 @@ class FakeObs:
             conn.send(json.dumps({"op": 2, "d": {"negotiatedRpcVersion": 1}}))
             for raw in conn:
                 msg = json.loads(raw)
-                if msg.get("op") == 6:
+                if msg.get("op") == 6 and msg["d"].get("requestType") != self.hang_on:
                     conn.send(json.dumps(self._respond(msg["d"])))
         except ConnectionClosed:
             pass
         finally:
             with self._lock:
+                if conn in self._conns:
+                    self._conns.remove(conn)
                 if conn in self._subscribed:
                     self._subscribed.remove(conn)

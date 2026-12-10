@@ -73,9 +73,7 @@ jobs:
           uv pip install --target "$PL" --python "$PY" pip-licenses==6.0.1
           DEPS="$PWD/engine/.deps"
           if [ "$RUNNER_OS" = Windows ]; then SEP=";"; DEPS="$(cygpath -w "$DEPS")"; else SEP=":"; fi
-          # TODO(licence): obsws-python is GPL-3.0-only, which breaks the "no GPL in engine/" rule.
-          # It is ignored here only until it is replaced (see docs/stage0/ci-todos.md).
-          PYTHONPATH="$PL$SEP$DEPS" "$PY" -m piplicenses --ignore-packages obsws-python \
+          PYTHONPATH="$PL$SEP$DEPS" "$PY" -m piplicenses \
             --fail-on "GNU Affero General Public License v3 (AGPLv3);GNU General Public License v3 (GPLv3);GPL-3.0-only;GPL-3.0-or-later;GPL-2.0-only;GPL-2.0-or-later;AGPL-3.0-only;AGPL-3.0-or-later" > "$RUNNER_TEMP/pip-licenses.txt"
           cat "$RUNNER_TEMP/pip-licenses.txt"
           # Guard against a vacuous pass: the scan must have seen the engine deps, not just pip-licenses' own tree.

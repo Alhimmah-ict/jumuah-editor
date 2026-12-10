@@ -1,15 +1,14 @@
-"""OBS Studio integration over obs-websocket v5 (via obsws-python).
+"""OBS Studio integration over obs-websocket v5 (via the in-house obsws5 client).
 
 - ObsClient reports connection / stream / record status, probes OBS settings, and when a
   recording stops validates the file and emits the `obs.recording_ready` notification.
   It never creates projects; the Electron main process does that (Task 15b).
-- The OBS password is never logged and never put in an exception message. obsws-python
-  itself logs the password at INFO and in repr(), so its loggers are silenced here.
+- The OBS password is never logged and never put in an exception message (obsws5 never
+  logs it, never puts it in an exception message or repr()).
 """
 
 from __future__ import annotations
 
-import logging
 import threading
 import time
 from collections.abc import Callable
@@ -17,12 +16,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-import obsws_python as obsws
-from obsws_python.subs import Subs
-
+from .obsws5 import ObsWs
 from .projects import content_key
 
 STOPPED = "OBS_WEBSOCKET_OUTPUT_STOPPED"
+OUTPUTS_SUB = 1 << 6  # obs-websocket EventSubscription.Outputs
 VIDEO_EXTS = frozenset({".mkv", ".mp4", ".mov", ".flv", ".ts", ".m4v"})
 # Where OBS keeps "Automatically record when streaming" (basic.ini). Tried in order; the
 # first one OBS returns a value for wins. None of them being readable is a spike finding.
@@ -32,9 +30,6 @@ AUTO_RECORD_PARAMS = (("Advanced", "RecordWhenStreaming"),
 
 Probe = Callable[[Path], float]
 Notify = Callable[[str, dict[str, Any]], None]
-
-# obsws-python logs "password='...'" at INFO. Make sure that can never be emitted.
-logging.getLogger("obsws_python").setLevel(logging.CRITICAL)
 
 
 class ObsError(Exception):
@@ -102,8 +97,7 @@ class ObsClient:
         self._probe = probe
         self._settle_s = settle_s
         self._timeout = timeout
-        self._req: Any = None
-        self._ev: Any = None
+        self._ws: ObsWs | None = None
         self._lock = threading.Lock()
         self._gen = 0  # bumped by disconnect(); announcements from an older connection are dropped
 
@@ -112,56 +106,45 @@ class ObsClient:
         if not password:
             raise ValueError("OBS password must not be empty")
         self.disconnect()
-        req = ev = None
         try:
-            req = obsws.ReqClient(host=self.host, port=self.port, password=password,
-                                  timeout=self._timeout)
-            ev = obsws.EventClient(host=self.host, port=self.port, password=password,
-                                   subs=int(Subs.OUTPUTS), timeout=self._timeout)
-            ev.callback.register(self.on_record_state_changed)
+            ws = ObsWs(self.host, self.port, password, event_subscriptions=OUTPUTS_SUB,
+                       on_event=self._on_event, timeout=self._timeout)
         except Exception as e:  # noqa: BLE001 - never chain: messages may echo settings
-            for c in (req, ev):
-                self._close(c)
             raise ObsError(f"could not connect to OBS ({type(e).__name__})") from None
         with self._lock:
-            self._req, self._ev = req, ev
-
-    @staticmethod
-    def _close(client: Any) -> None:
-        if client is not None:
-            try:
-                client.disconnect()
-            except Exception:  # noqa: BLE001, S110
-                pass
+            self._ws = ws
 
     def disconnect(self) -> None:
         self._gen += 1
         with self._lock:
-            req, ev, self._req, self._ev = self._req, self._ev, None, None
-        self._close(req)
-        self._close(ev)
+            ws, self._ws = self._ws, None
+        if ws is not None:
+            try:
+                ws.close()
+            except Exception:  # noqa: BLE001, S110
+                pass
 
     # -- requests ---------------------------------------------------------------
-    def _call(self, name: str, *args: Any) -> Any:
-        req = self._req
-        if req is None:
+    def _call(self, name: str, data: dict[str, Any] | None = None) -> dict[str, Any]:
+        ws = self._ws
+        if ws is None:
             raise ObsError("not connected to OBS")
         try:
-            return getattr(req, name)(*args)
+            return ws.request(name, data)
         except Exception as e:  # noqa: BLE001
             raise ObsError(f"OBS request {name} failed ({type(e).__name__})") from None
 
     def status(self) -> dict[str, bool]:
         off = {"connected": False, "streaming": False, "recording": False}
-        if self._req is None:
+        if self._ws is None:
             return off
         try:
-            stream = self._call("get_stream_status")
-            record = self._call("get_record_status")
+            stream = self._call("GetStreamStatus")
+            record = self._call("GetRecordStatus")
         except ObsError:
             return off
-        return {"connected": True, "streaming": bool(stream.output_active),
-                "recording": bool(record.output_active)}
+        return {"connected": True, "streaming": bool(stream.get("outputActive")),
+                "recording": bool(record.get("outputActive"))}
 
     def check_settings(self) -> dict[str, Any]:
         """Auto-record-when-streaming and record folder; None = not readable via v5
@@ -169,7 +152,8 @@ class ObsClient:
         auto: bool | None = None
         for cat, name in AUTO_RECORD_PARAMS:
             try:
-                val = self._call("get_profile_parameter", cat, name).parameter_value
+                val = self._call("GetProfileParameter", {
+                    "parameterCategory": cat, "parameterName": name}).get("parameterValue")
             except ObsError:
                 continue
             if isinstance(val, str) and val.strip().lower() in ("true", "1", "false", "0"):
@@ -177,18 +161,22 @@ class ObsClient:
                 break
         folder: str | None = None
         try:
-            folder = self._call("get_record_directory").record_directory or None
+            folder = self._call("GetRecordDirectory").get("recordDirectory") or None
         except ObsError:
             pass
         return {"auto_record_when_streaming": auto, "record_folder": folder}
 
     # -- events -----------------------------------------------------------------
-    def on_record_state_changed(self, data: Any) -> None:
-        """obsws-python event callback (runs on its event thread, so validation, which
+    def _on_event(self, kind: str, data: dict[str, Any]) -> None:
+        if kind == "RecordStateChanged":
+            self.on_record_state_changed(data)
+
+    def on_record_state_changed(self, data: dict[str, Any]) -> None:
+        """RecordStateChanged event data (runs on the reader thread, so validation, which
         sleeps, is handed to a worker thread)."""
-        if getattr(data, "output_state", None) != STOPPED:
+        if data.get("outputState") != STOPPED:
             return
-        path = getattr(data, "output_path", None)
+        path = data.get("outputPath")
         if path:
             threading.Thread(target=self._announce, args=(path, self._gen), daemon=True).start()
 
