@@ -46,11 +46,16 @@
 - The colleague's repo (reference only): github.com/Frequence-xx/KhutbahEditor. Re-clone it into the session scratchpad if needed.
 - The owner's code-review process: `9-stage-review-pipeline.md` in the project root applies to every code change.
 
-## EXECUTION STATUS (updated 2026-12-01, paused for laptop shutdown)
-- **Stage 0 is being executed in subagent-driven mode** (the owner approved it) on git branch `stage-0`.
+## EXECUTION STATUS (updated 2026-12-10)
+- **Stage 0 is being executed in subagent-driven mode** on git branch `stage-0` (pushed to the public repo https://github.com/Alhimmah-ict/jumuah-editor).
 - **Ledger (the source of truth for progress):** `.superpowers/sdd/2026-12-01-stage-0-foundations/progress.md` (git-ignored). On resume, read it first, together with `git log --oneline`.
-- **Done and reviewed:** Tasks 0–7 (the engine: RPC, jobs, projects, hwprobe, downloads, ffmpeg tools; 102 engine tests).
-- **Done:** Tasks 0–16 (engine, app shell, supervisor, setup/provisioning, guard, Ask-IT, jmedia, OBS, labels). **Waiting on owner:** O2 (create the public GitHub repo + OK to push) before Task 17a.
-- **Next after Task 8:** 9, 10, 13, 11a, 11b, 12, 14, 15a, 15b, 16. Then stop for owner gate O2 (GitHub repo + push consent) before 17a.
-- **How to resume:** run `claude --continue` in this folder, or say "Resume the Jumuah Editor plan". Then re-invoke the `superpowers:subagent-driven-development` skill. It reads the ledger and continues.
-- **Subagent models:** Sonnet for implementers and reviewers (Opus/Fable subagents stalled here).
+- **Done and reviewed:** Tasks 0–16, 17a (tier-1 CI), 17L (obsws-python, which is GPL, replaced by an in-house OBS client) and 17b (nightly provisioning CI). Windows and Linux CI are green. **The macOS CI jobs have never started:** GitHub's hosted macOS arm64 runners were cancelled for capacity on every attempt. Re-check them before Task 20.
+- **Waiting on the owner:**
+  - O6 (copy the OBS recordings to the laptop) → Task 18
+  - O3 (Google Cloud project, YouTube API, OAuth client, audit form) → Tasks 19a/19b
+  - O5 (MacBook OBS WebSocket and remote access) → Task 20
+  - O4 (the colleague's MIT grant) → Stage 0 exit
+  - O1: IT must also allow the packaged app. Windows blocks `app/release/win-unpacked/Jumuah Editor.exe` ("Access denied").
+- **After that:** the final whole-branch review (see the ledger's deferred minors), then finishing the branch.
+- **How to resume:** say "Resume the Jumuah Editor plan", then re-invoke `superpowers:subagent-driven-development`.
+- **Subagent models:** Sonnet for implementers and reviewers. Opus/Fable subagents stalled here, and a Sonnet implementer stalled once too; resuming it with SendMessage worked.
