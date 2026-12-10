@@ -1,0 +1,203 @@
+name: nightly
+
+# Tier 2: proves that first-run provisioning works in the PACKAGED app on all three OSes.
+#
+# What it does: builds the unpacked app (electron-builder --dir), points the unpacked app's
+# locks/ffmpeg.lock.json at a local fake mirror (scripts/fake_mirror.py, Range-capable) that serves the real
+# pinned ffmpeg archive for the runner's OS, launches the packaged app with Playwright, clicks "Start setup"
+# and waits for <engineRoot>/current.json and the build's selftest.ok. Python and the engine deps still come
+# from the real python-build-standalone and PyPI via the bundled uv.
+#
+# Scope note: locks/models.lock.json is [] today and provision() does not fetch models yet, so this run
+# exercises ffmpeg only (the fake mirror can already generate tiny fake model entries; they are unit-tested
+# in scripts/tests). The real mlx / cuda12 wheels arrive in Stage 1, when the engine extras are filled.
+#
+# Schedule: 02:17 UTC is outside the app's Friday 11:00-16:00 Europe/Amsterdam setup guard. A manual or push
+# run inside that window is deferred by the app on purpose and fails fast with that message.
+# `gh workflow run` only dispatches workflows present on the default branch, hence the push trigger below.
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/nightly.yml"
+      - "scripts/fake_mirror.py"
+
+permissions:
+  contents: read
+
+jobs:
+  provision:
+    name: provision (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-24.04]
+    defaults:
+      run:
+        shell: bash
+    env:
+      UV_PYTHON_PREFERENCE: only-managed
+      UV_NO_CONFIG: "1"
+      MIRROR_PORT: "18765"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.11"
+          enable-cache: false
+      - name: Install managed Python 3.12
+        run: uv python install 3.12 --no-bin
+
+      - name: Resolve platform id and mirror cache key
+        id: plat
+        run: |
+          case "$RUNNER_OS" in
+            Windows) OSID=win32-x64 ;;
+            macOS) OSID=darwin-arm64 ;;
+            Linux) OSID=linux-x64 ;;
+          esac
+          echo "osid=$OSID" >> "$GITHUB_OUTPUT"
+          echo "key=$(bash scripts/dev-py.sh scripts/fake_mirror.py key --lock locks/ffmpeg.lock.json --os "$OSID" | tail -1)" >> "$GITHUB_OUTPUT"
+
+      # The real pinned ffmpeg archive(s) for this OS, cached by their sha256s.
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/mirror
+          key: ffmpeg-mirror-${{ steps.plat.outputs.osid }}-${{ steps.plat.outputs.key }}
+      - name: Fetch real ffmpeg archives into the mirror dir
+        run: bash scripts/dev-py.sh scripts/fake_mirror.py fetch --lock locks/ffmpeg.lock.json --os "${{ steps.plat.outputs.osid }}" --dir "$RUNNER_TEMP/mirror"
+
+      # ---------- Build the packaged (unpacked) app ----------
+      - name: npm ci
+        working-directory: app
+        run: npm ci
+      - name: Build app
+        working-directory: app
+        run: npm run build
+      - name: Fetch pinned uv for bundling
+        working-directory: app
+        run: npm run fetch-uv
+      - name: electron-builder --dir
+        working-directory: app
+        run: npx electron-builder --dir --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+      - name: Locate the unpacked app
+        run: |
+          cd app
+          case "$RUNNER_OS" in
+            Windows) APP="$(cd release/win-unpacked && pwd)"; RES="$APP/resources"; BIN="$APP/Jumuah Editor.exe" ;;
+            Linux) APP="$(cd release/linux-unpacked && pwd)"; RES="$APP/resources"; BIN="$APP/jumuah-editor" ;;
+            macOS)
+              SRC="$(ls -d release/mac*/*.app | head -1)"
+              # Work on a copy, as an installed app would be.
+              mkdir -p "$RUNNER_TEMP/installed"
+              cp -R "$SRC" "$RUNNER_TEMP/installed/"
+              APP="$RUNNER_TEMP/installed/$(basename "$SRC")"; RES="$APP/Contents/Resources"; BIN="$APP/Contents/MacOS/Jumuah Editor" ;;
+          esac
+          test -f "$RES/locks/ffmpeg.lock.json"
+          test -f "$BIN"
+          echo "APP=$APP" >> "$GITHUB_ENV"
+          echo "RES=$RES" >> "$GITHUB_ENV"
+          echo "JUMUAH_PACKED_BIN=$BIN" >> "$GITHUB_ENV"
+          echo "app: $APP"; echo "binary: $BIN"
+
+      - name: Point the unpacked app's ffmpeg lock at the mirror
+        run: |
+          bash scripts/dev-py.sh scripts/fake_mirror.py rewrite --lock "$RES/locks/ffmpeg.lock.json" --base-url "http://127.0.0.1:$MIRROR_PORT"
+          cat "$RES/locks/ffmpeg.lock.json" | grep '"url"'
+
+      - name: macOS re-sign after the lock edit, then set quarantine on the copied app
+        if: runner.os == 'macOS'
+        run: |
+          codesign --force --deep -s - --timestamp=none "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          # Quarantine on every file of the app, including Resources/engine (the engine tree).
+          find "$APP" -exec xattr -w com.apple.quarantine "0081;5f000000;Safari;" {} \;
+          xattr -l "$APP/Contents/MacOS/Jumuah Editor" | grep -q com.apple.quarantine
+          xattr -l "$RES/engine/pyproject.toml" | grep -q com.apple.quarantine
+          echo "quarantine set on the app copy"
+
+      - name: Linux prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo apt-get update
+          sudo apt-get install -y xvfb libgtk-3-0 libnss3 libasound2t64
+
+      # ---------- Mirror + Task 7 ffmpeg tests + first-run in the packaged app ----------
+      - name: Run mirror, ffmpeg tests, packaged first-run
+        run: |
+          bash scripts/dev-py.sh scripts/fake_mirror.py serve --dir "$RUNNER_TEMP/mirror" --port "$MIRROR_PORT" > "$RUNNER_TEMP/mirror.log" 2>&1 &
+          MIRROR_PID=$!
+          trap 'kill $MIRROR_PID 2>/dev/null || true; tail -n 20 "$RUNNER_TEMP/mirror.log" || true' EXIT
+          for i in $(seq 1 60); do
+            code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$MIRROR_PORT/nothing" || true)"
+            [ "$code" = 404 ] && break
+            sleep 1
+          done
+          [ "$code" = 404 ] || { echo "mirror did not start"; cat "$RUNNER_TEMP/mirror.log"; exit 1; }
+
+          # Task 7: install ffmpeg through the mirror (exercises Range/sha), then run the real-binary tests.
+          cp locks/ffmpeg.lock.json "$RUNNER_TEMP/ffmpeg.mirror.lock.json"
+          bash scripts/dev-py.sh scripts/fake_mirror.py rewrite --lock "$RUNNER_TEMP/ffmpeg.mirror.lock.json" --base-url "http://127.0.0.1:$MIRROR_PORT"
+          FF="$RUNNER_TEMP/ffmpeg-task7"
+          bash scripts/dev-py.sh -m jumuah_engine download --lock "$RUNNER_TEMP/ffmpeg.mirror.lock.json" \
+            --os "${{ steps.plat.outputs.osid }}" --backend any --dest "$FF" --install-ffmpeg
+          export JUMUAH_FFMPEG_DIR="$(bash scripts/dev-py.sh scripts/ci_ffmpeg_dir.py "$FF" | tail -1)"
+          echo "JUMUAH_FFMPEG_DIR=$JUMUAH_FFMPEG_DIR"
+          bash scripts/dev-py.sh -m pytest engine/tests/test_ffmpeg_tools.py -v
+          unset JUMUAH_FFMPEG_DIR
+
+          # The packaged app, driven like a user: click "Start setup", wait for current.json + selftest.ok.
+          cd app
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a npx playwright test -c playwright.nightly.config.ts
+          else
+            npx playwright test -c playwright.nightly.config.ts
+          fi
+
+      - name: Show the engine root
+        if: always()
+        run: |
+          case "$RUNNER_OS" in
+            Windows) ROOT="$LOCALAPPDATA/Jumuah Editor" ;;
+            macOS) ROOT="$HOME/Library/Application Support/Jumuah Editor" ;;
+            Linux) ROOT="$HOME/.local/share/jumuah-editor" ;;
+          esac
+          ls -la "$ROOT" "$ROOT/engine" "$ROOT/ffmpeg" || true
+          cat "$ROOT/engine/current.json" || true
+
+      - name: macOS signature stays valid and quarantine is stripped
+        if: runner.os == 'macOS'
+        run: |
+          ROOT="$HOME/Library/Application Support/Jumuah Editor"
+          test -f "$ROOT/engine/current.json"
+          n=0
+          while IFS= read -r -d '' f; do
+            if file -b "$f" | grep -q 'Mach-O'; then
+              codesign --verify --strict "$f" || { echo "codesign invalid: $f"; exit 1; }
+              n=$((n+1))
+            fi
+          done < <(find "$ROOT/engine" "$ROOT/ffmpeg" -type f -print0)
+          echo "codesign: valid on disk ($n Mach-O files in the engine and ffmpeg dirs)"
+          test "$n" -gt 0
+          if xattr -lr "$ROOT/engine" "$ROOT/ffmpeg" | grep -q com.apple.quarantine; then
+            echo "quarantine still present"; xattr -lr "$ROOT/engine" "$ROOT/ffmpeg" | grep -B1 com.apple.quarantine | head; exit 1
+          fi
+          echo "no quarantine on the engine and ffmpeg dirs"
+          # The app bundle itself keeps its ad-hoc signature (the app is not re-signed at runtime).
+          codesign --verify --deep --strict --verbose=2 "$APP"
