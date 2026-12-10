@@ -1,0 +1,22 @@
+.github/workflows/ci.yml
+  s_08126117648900::t_5b5bb10d9372ef 99
+  s_08126117648900::t_f89efa1ba39bd6 79-82
+app/tests/unit/protocol.test.ts
+  s_08126117648900::t_68556f1fc315af 183-187
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f37ee79d0ad877ea1a3151500894bcd2c563a85d",
+  "prompts": {},
+  "sessions": {
+    "s_08126117648900": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "335b7142-c336-4917-a49a-ffba485360fd",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Dawah <ict@alhimmah.nl>"
+    }
+  }
+}
