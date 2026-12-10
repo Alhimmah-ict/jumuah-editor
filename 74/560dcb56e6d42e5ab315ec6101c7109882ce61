@@ -1,0 +1,19 @@
+docs/superpowers/RESUME.md
+  s_08126117648900::t_250423aa0b5bea 49-50,52-61
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "74560dcb56e6d42e5ab315ec6101c7109882ce61",
+  "prompts": {},
+  "sessions": {
+    "s_08126117648900": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "335b7142-c336-4917-a49a-ffba485360fd",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Dawah <ict@alhimmah.nl>"
+    }
+  }
+}
