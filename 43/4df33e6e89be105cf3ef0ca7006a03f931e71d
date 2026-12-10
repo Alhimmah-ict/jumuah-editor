@@ -1,0 +1,29 @@
+app/tests/nightly/provision.spec.ts
+  s_08126117648900::t_970fbdf8acfe47 1-63
+scripts/tests/test_fake_mirror.py
+  s_08126117648900::t_0ffe67995413dc 1-101
+app/tsconfig.json
+  s_08126117648900::t_49cf14e4d77840 16
+app/playwright.nightly.config.ts
+  s_08126117648900::t_970fbdf8acfe47 1-9
+scripts/fake_mirror.py
+  s_08126117648900::t_0ffe67995413dc 1-252
+.github/workflows/nightly.yml
+  s_08126117648900::t_b8466600d8d65b 1-203
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "434df33e6e89be105cf3ef0ca7006a03f931e71d",
+  "prompts": {},
+  "sessions": {
+    "s_08126117648900": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "335b7142-c336-4917-a49a-ffba485360fd",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Dawah <ict@alhimmah.nl>"
+    }
+  }
+}
