@@ -49,9 +49,9 @@
 ## EXECUTION STATUS (updated 2026-12-10)
 - **Stage 0 is being executed in subagent-driven mode** on git branch `stage-0` (pushed to the public repo https://github.com/Alhimmah-ict/jumuah-editor).
 - **Ledger (the source of truth for progress):** `.superpowers/sdd/2026-12-01-stage-0-foundations/progress.md` (git-ignored). On resume, read it first, together with `git log --oneline`.
-- **Done and reviewed:** Tasks 0–16, 17a (tier-1 CI), 17L (obsws-python, which is GPL, replaced by an in-house OBS client) and 17b (nightly provisioning CI). Windows and Linux CI are green. **The macOS CI jobs have never started:** GitHub's hosted macOS arm64 runners were cancelled for capacity on every attempt. Re-check them before Task 20.
+- **Done and reviewed:** Tasks 0–16, 17a (tier-1 CI), 17L (GPL obsws-python replaced), 17b (nightly provisioning CI), 18 (test media: 55/70 YouTube + 10 OBS originals imported) and 18T (engine TLS via OS trust store — fixed a real first-run ffmpeg download failure on the owner laptop). Windows + Linux CI green; macOS hosted runners have never started (capacity) — re-check before Task 20.
 - **Waiting on the owner:**
-  - O6 (copy the OBS recordings to the laptop) → Task 18
+  - Task 18 follow-ups: consent for `--cookies-from-browser` (15 videos left after a YouTube bot check), guest-imam Fridays, the 2025-07-04 files, the 5-file Label-view spot-check (docs/stage0/test-media.md)
   - O3 (Google Cloud project, YouTube API, OAuth client, audit form) → Tasks 19a/19b
   - O5 (MacBook OBS WebSocket and remote access) → Task 20
   - O4 (the colleague's MIT grant) → Stage 0 exit
