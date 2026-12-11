@@ -1,4 +1,4 @@
-"""Resumable, sha256-verified downloads (stdlib only).
+"""Resumable, sha256-verified downloads (stdlib + truststore for OS certificates).
 
 ``download(entry, dest_dir)`` makes ONE attempt per call; callers retry. The file
 is saved as ``<dest_dir>/<basename of the URL path>`` (percent-decoded), and
@@ -15,6 +15,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from urllib.parse import unquote, urlparse
+
+import truststore
 
 CHUNK = 64 * 1024
 PROGRESS_INTERVAL = 0.1  # seconds -> at most ~10 callbacks per second
@@ -65,7 +67,12 @@ def _sha256_file(path):
     return h.hexdigest()
 
 
-_CTX = ssl.create_default_context()  # system certificates
+def tls_context() -> ssl.SSLContext:
+    """Verifying TLS context backed by the OS trust store (CryptoAPI / Security.framework)."""
+    return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+
+
+_CTX = tls_context()
 _ALLOWED = ("http", "https")
 
 

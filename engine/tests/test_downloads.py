@@ -1,5 +1,6 @@
 import errno
 import hashlib
+import os
 import re
 import sys
 import threading
@@ -263,3 +264,35 @@ def test_redirect_to_file_scheme_rejected(server, tmp_path):
 def test_reserved_and_trailing_names_rejected(server, tmp_path, bad):
     with pytest.raises(downloads.DownloadError):
         download(entry(server, url=server.url(bad)), tmp_path / "d")
+
+
+def test_tls_context_uses_os_trust_store():
+    import ssl
+
+    import truststore
+
+    ctx = downloads.tls_context()
+    assert isinstance(ctx, truststore.SSLContext)
+    assert ctx.verify_mode == ssl.CERT_REQUIRED
+    assert ctx.check_hostname is True
+
+
+def test_open_url_uses_tls_context(monkeypatch):
+    seen = []
+
+    class Spy(downloads.urllib.request.HTTPSHandler):
+        def __init__(self, context=None, **kw):
+            seen.append(context)
+            super().__init__(context=context, **kw)
+
+    monkeypatch.setattr(downloads.urllib.request, "HTTPSHandler", Spy)
+    with pytest.raises(OSError):
+        downloads._open_url("https://127.0.0.1:1/x", 0)
+    assert seen and type(seen[0]).__module__.startswith("truststore")
+
+
+@pytest.mark.skipif(os.environ.get("JUMUAH_LIVE_NET") != "1", reason="live network opt-in")
+def test_live_github_tls():
+    resp = downloads._open_url("https://github.com", 0)
+    with resp:
+        assert resp.status == 200
