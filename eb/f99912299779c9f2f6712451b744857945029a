@@ -1,0 +1,25 @@
+engine/tests/test_downloads.py
+  s_08126117648900::t_3b53bc7a0eea0e 3,267-298
+engine/pyproject.toml
+  s_08126117648900::t_283c98565dea9d 11
+engine/src/jumuah_engine/downloads.py
+  s_08126117648900::t_283c98565dea9d 1,19-20,70-75
+engine/uv.lock
+  s_08126117648900::t_b35efb9eb69202 43,55-58,123-131
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ebf99912299779c9f2f6712451b744857945029a",
+  "prompts": {},
+  "sessions": {
+    "s_08126117648900": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "335b7142-c336-4917-a49a-ffba485360fd",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Dawah <ict@alhimmah.nl>"
+    }
+  }
+}
